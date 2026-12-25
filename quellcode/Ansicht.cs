@@ -453,10 +453,11 @@ namespace Cockpit
         public static Border Row(string title, string info, params UIElement[] right) { return KeyRow(null, title, info, right); }
         public static Border KeyRow(FrameworkElement cap, string title, string info, params UIElement[] right)
         {
-            var g = new Grid(); g.ColumnDefinitions.Add(new ColumnDefinition { Width = cap == null ? GridLength.Auto : new GridLength(98) }); g.ColumnDefinitions.Add(new ColumnDefinition()); g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var g = new Grid(); g.ColumnDefinitions.Add(new ColumnDefinition { Width = cap == null ? GridLength.Auto : new GridLength(Math.Max(98, cap.MinWidth)) }); g.ColumnDefinitions.Add(new ColumnDefinition()); g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             if (cap != null) g.Children.Add(cap);
             var l = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 20, 0) };
-            l.Children.Add(Txt(title, 15, "Text", true)); if (!string.IsNullOrEmpty(info)) l.Children.Add(Hint(info));
+            var head = new DockPanel { LastChildFill = false }; var name = Txt(title, 15, "Text", true); bool show = !string.IsNullOrEmpty(info) && info[0] == '!';
+            if (!string.IsNullOrEmpty(info) && !show) { var i = M.Info(info); DockPanel.SetDock(i, Dock.Right); head.Children.Add(i); head.LastChildFill = true; head.HorizontalAlignment = HorizontalAlignment.Left; } head.Children.Add(name); l.Children.Add(head); if (show) l.Children.Add(Hint(info.Substring(1)));
             var r = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             foreach (var e in right) { var fe = (FrameworkElement)e; fe.Margin = new Thickness(10, 0, 0, 0); fe.VerticalAlignment = VerticalAlignment.Center; r.Children.Add(e); }
             Grid.SetColumn(l, 1); Grid.SetColumn(r, 2); g.Children.Add(l); g.Children.Add(r);

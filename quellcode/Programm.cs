@@ -237,7 +237,7 @@ namespace Cockpit
         // ---------- Speed Tap ----------
         // Fn + Caps meldet den neuen Stand (78 .. 1 oder 0). Zusaetzlich verraet es das Verhalten: Sind A und D beide unten,
         // bekommt Windows mit Speed Tap nur die neuere der beiden, ohne Speed Tap beide.
-        static readonly int KeyA = Layout.ById["A"], KeyD = Layout.ById["D"]; bool winA, winD, warned; long capsSeen = -100000; int tapProof, tapSame; public int TapTries;
+        static readonly int KeyA = Layout.ById["A"], KeyD = Layout.ById["D"]; bool winA, winD; long capsSeen = -100000; int tapProof, tapSame; public int TapTries;
         void TapLook()
         {
             if (!phys.Contains(KeyA) || !phys.Contains(KeyD) || !winA && !winD || !CanTell()) return; TapTries++;
@@ -250,7 +250,7 @@ namespace Cockpit
         public void SetTap(bool on)
         {
             if (Cfg.Tap == (on ? 1 : 0) && Within(tapSaidAt, 1500)) return; tapSaidAt = Environment.TickCount;     // dieselbe Nachricht kommt manchmal doppelt
-            Cfg.Tap = on ? 1 : 0; tapSame = 0; warned = false; Engine.TapChanged(); if (saveTimer != null) SaveSoon(); if (!Cfg.Overlay) return;
+            Cfg.Tap = on ? 1 : 0; tapSame = 0; Engine.TapChanged(); if (saveTimer != null) SaveSoon(); if (!Cfg.Overlay) return;
             string t = on ? "Speed Tap an" : "Speed Tap aus"; if (Shown != null) Shown(t); else if (sink != null) Osd.Say(t, on ? "#30E080" : "#FF3040");
         }
 
@@ -421,7 +421,7 @@ namespace Cockpit
         {
             string id = null, n = ProgramInFront(); var g = Cfg.Games.FirstOrDefault(x => x.Process.Equals(n, StringComparison.OrdinalIgnoreCase)); if (g != null && !string.IsNullOrEmpty(g.ProfileId)) id = g.ProfileId;
             bool game = g != null || n != "" && !NoGames.Contains(n) && Native.FrontIsFull(); if (game != InGame) { InGame = game; if (game) Player.Stop(); ApplyRules(); }
-            SyncWheel(); TapGame(n, g); if (!n.Equals("cs2", StringComparison.OrdinalIgnoreCase)) warned = false; else if (Cfg.Tap == 1 && !warned && !Within(tapSetAt, 3000)) { warned = true; Osd.Say("Speed Tap ist an, in CS2 verboten: Fn + Caps", "#FF3040"); }
+            SyncWheel(); TapGame(n, g);
             if (id == lastAuto) return; lastAuto = id; Engine.AutoProfileId = id;
             if (Cfg.Overlay) { var p = Engine.Current; Osd.Say(p.Name, p.Colors[0]); }
         }

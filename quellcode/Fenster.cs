@@ -28,8 +28,8 @@ namespace Cockpit
         readonly DispatcherTimer timer = new DispatcherTimer(DispatcherPriority.Render);
         Action onTick; string bannerState = ""; int tick;
         public string Page = "Licht";
-        public static readonly string[] Pages = { "Licht", "Profile", "Malen", "Anzeigen", "Tasten", "Rad", "Mikro & Ton", "Kombis", "Spiele", "Tastentest", "Wünsche", "Einstellungen" };
-        static readonly string[] Glyphs = { "\uE706", "\uE8FD", "\uE790", "\uEA80", "\uE945", "\uE7AD", "\uE767", "\uE765", "\uE7FC", "\uE73E", "\uE734", "\uE713" };
+        public static readonly string[] Pages = { "Licht", "Profile", "Malen", "Anzeigen", "Tasten", "Makros", "Rad", "Mikro & Ton", "Kombis", "Spiele", "Tastentest", "Wünsche", "Einstellungen" };
+        static readonly string[] Glyphs = { "\uE706", "\uE81E", "\uE790", "\uEA80", "\uE765", "\uE7C8", "\uE7AD", "\uE767", "\uE8FD", "\uE7FC", "\uE73E", "\uE734", "\uE713" };
         string brush = "#9000FF"; bool erase;
         readonly HashSet<int> tested = new HashSet<int>(); readonly HashSet<int> down = new HashSet<int>(); int strokes; string lastKeyName = "";
         public bool ReallyClose;
@@ -61,7 +61,7 @@ namespace Cockpit
             right.Children.Add(host); root.Children.Add(right);
             Content = root;
 
-            View.Painted += k => { if (Page == "Tasten") PickKey(k); else PaintKeys(new[] { Layout.Keys[k].Id }); }; View.PaintDone += () => { if (Page == "Tasten") { Go("Tasten"); return; } app.Save(); Go("Malen"); };
+            View.Painted += k => { if (Page != "Malen") PickKey(k); else PaintKeys(new[] { Layout.Keys[k].Id }); }; View.PaintDone += () => { if (Page != "Malen") { PickDone(); return; } app.Save(); Go("Malen"); };
             View.Pressed = down.Contains; View.CapsOn = () => en.Caps; View.WinOn = () => en.WinLock; View.NumOn = () => en.Num; View.WheelMode = () => app.WheelNow == "" ? -1 : cfg.WheelMode; View.MuteOn = () => audio.HasMic && audio.MicMuted;
             timer.Interval = TimeSpan.FromMilliseconds(40); timer.Tick += (o, e) => Tick();
             IsVisibleChanged += (o, e) => { if (IsVisible) timer.Start(); else timer.Stop(); };
@@ -111,7 +111,7 @@ namespace Cockpit
             micText.Text = !audio.HasMic ? "Kein Mikro" : audio.MicMuted ? "Mikro stumm" : "Mikro an"; micIcon.Text = audio.MicMuted ? "\uEC54" : "\uE720"; micBtn.Background = U.Res(audio.HasMic && audio.MicMuted ? "Rot" : "Grund"); micBtn.IsEnabled = audio.HasMic;
             string b = cfg.LightOn && en.SignalActive && !cfg.IgnoreSignal ? "signal" : !cfg.LightOn ? "aus" : "";
             if (b == bannerState) return; bannerState = b; bannerBox.Children.Clear();
-            if (b == "signal") Banner("SignalRGB steuert deine Tastatur gerade. Damit nichts flackert, macht HEX solange Pause bei den Farben.\nSo übernimmst du: In SignalRGB auf Geräte, Zahnrad bei der Tastatur, „Geräte aktiviert“ ausschalten. Deine anderen Geräte bleiben dort.",
+            if (b == "signal") Banner("SignalRGB steuert deine Tastatur gerade, HEX macht solange Pause.\nSo übernimmst du: in SignalRGB auf Geräte, Zahnrad bei der Tastatur, „Geräte aktiviert“ ausschalten.",
                 U.Btn("SignalRGB öffnen", app.OpenSignal), U.Btn("Trotzdem steuern", () => { cfg.IgnoreSignal = true; app.Save(); bannerState = "?"; }));
             if (b == "aus") Banner("Die Licht-Steuerung ist aus. Die Tastatur leuchtet jetzt mit ihrem eingebauten Effekt.", U.Btn("Wieder einschalten", () => { cfg.LightOn = true; app.Save(); }, true));
         }
@@ -125,23 +125,23 @@ namespace Cockpit
         {
             foreach (var x in scrolls) offsets[x.Key] = x.Value.VerticalOffset; scrolls.Clear(); minis.Clear();
             bool fresh = page != Page || host.Content == null; if (fresh) offsets.Clear();
-            if (page != Page) { StopGrab(); draft = page == "Tasten" ? draft : null; undo = null; storeSaid = ""; if (later != null) later.Stop(); }
-            Page = page; onTick = null; if (page == "Rad" && fresh || page == "Spiele" && fresh) app.ReadState(); View.CanPaint = page == "Malen" || page == "Tasten"; View.Hand = page == "Tasten"; View.Tested = page == "Tastentest" ? tested : page == "Tasten" ? MarkedKeys() : null;
+            if (page != Page) { StopGrab(); draft = page == "Tasten" ? draft : null; undo = null; storeSaid = ""; bit = -1; wanted = null; if (later != null) later.Stop(); }
+            Page = page; onTick = null; if (page == "Rad" && fresh || page == "Spiele" && fresh) app.ReadState(); bool keys = page == "Tasten" || page == "Makros"; FrameworkElement body = null; if (page == "Makros") body = MacroPage(); View.CanPaint = page == "Malen" || page == "Tasten" || page == "Makros" && macro != null; View.Hand = keys; View.Tested = page == "Tastentest" ? tested : keys ? MarkedKeys() : null;
             nav.Children.Clear();
             for (int i = 0; i < Pages.Length; i++)
             {
                 string pp = Pages[i]; bool on = pp == page;
                 var ic = U.Icon(Glyphs[i], 17, on ? "Akzent" : "Leise"); ic.Width = 30; var tx = U.Txt(pp, 15, on ? "Text" : "Leise", on); tx.VerticalAlignment = VerticalAlignment.Center; var row = new StackPanel { Orientation = Orientation.Horizontal }; row.Children.Add(ic); row.Children.Add(tx);
-                var b = U.Btn("", () => Go(pp)); b.Content = row; b.HorizontalContentAlignment = HorizontalAlignment.Left; b.Margin = new Thickness(0, i == 9 ? 16 : 0, 0, 2); b.Padding = new Thickness(13, 9, 12, 9);
+                var b = U.Btn("", () => Go(pp)); b.Content = row; b.HorizontalContentAlignment = HorizontalAlignment.Left; b.Margin = new Thickness(0, i == 10 ? 16 : 0, 0, 2); b.Padding = new Thickness(13, 9, 12, 9);
                 System.Windows.Automation.AutomationProperties.SetName(b, pp); b.Background = on ? U.Res("Gewaehlt") : Brushes.Transparent; nav.Children.Add(b);
             }
-            FrameworkElement body;
             switch (page)
             {
                 case "Malen": body = PaintPage(); break;
                 case "Profile": body = SetPage(); break;
                 case "Anzeigen": body = StatusPage(); break;
                 case "Tasten": body = KeysPage(); break;
+                case "Makros": break;
                 case "Rad": body = WheelPage(); break;
                 case "Mikro & Ton": body = AudioPage(); break;
                 case "Kombis": body = ComboPage(); break;
@@ -153,6 +153,12 @@ namespace Cockpit
             }
             host.Content = page == "Licht" ? body : Scroller("a", body, new Thickness(16, 4, 24, 28));
             if (fresh && IsVisible && SystemParameters.ClientAreaAnimation) host.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0.25, 1, TimeSpan.FromMilliseconds(150)));
+        }
+        // Ueberschrift, Erklaerung hinter dem i, rechts die Knoepfe der Seite
+        FrameworkElement Header(string info, params FrameworkElement[] right)
+        {
+            var d = new DockPanel { Margin = new Thickness(0, 0, 0, 14), MinHeight = 38 }; foreach (var x in right.Reverse()) { x.Margin = new Thickness(8, 0, 0, 0); x.VerticalAlignment = VerticalAlignment.Center; DockPanel.SetDock(x, Dock.Right); d.Children.Add(x); }
+            var l = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center }; l.Children.Add(U.Head(Page)); if (info != "") { var i = M.Info(info); i.FontSize = 15; l.Children.Add(i); } d.Children.Add(l); return d;
         }
         ScrollViewer Scroller(string id, FrameworkElement e, Thickness pad)
         {
@@ -177,9 +183,6 @@ namespace Cockpit
             nameBox.LostFocus += (o, e) => { string t = nameBox.Text.Trim(); if (t != "" && t != p.Name) { p.Name = t; if (activeName != null) activeName.Text = t; app.Save(); app.BuildTray(); } };
             nameBox.KeyDown += (o, e) => { if (e.Key == System.Windows.Input.Key.Enter) Keyboard.ClearFocus(); };
 
-            var eff = new WrapPanel();
-            foreach (var n in Effects.Names) { string nn = n; eff.Children.Add(Pill(n, n == p.Effect, () => { p.Effect = nn; Changed(); })); }
-
             var cols = new WrapPanel();
             int need = p.Effect == "Fest" ? 1 : p.Colors.Count;
             for (int i = 0; i < need; i++)
@@ -188,40 +191,33 @@ namespace Cockpit
                 if (need > 1) s.MouseRightButtonUp += (o, e) => { var l = p.Colors.ToList(); l.RemoveAt(ii); p.Colors = l; Changed(); };
                 s.ToolTip = need > 1 ? "Klick: ändern. Rechtsklick: entfernen." : "Klick: ändern"; cols.Children.Add(s);
             }
-            if (p.Effect != "Fest" && p.Colors.Count < 8) cols.Children.Add(U.Btn("+ Farbe", () => { p.Colors = p.Colors.Concat(new[] { "#FFFFFF" }).ToList(); Changed(); }));
+            if (p.Effect != "Fest" && p.Colors.Count < 8) cols.Children.Add(M.Icon(M.Plus, "Farbe dazu", () => { p.Colors = p.Colors.Concat(new[] { "#FFFFFF" }).ToList(); Changed(); }));
             string[][] sets = {
                 new[]{"Regenbogen","#FF0000","#FF8000","#FFFF00","#00FF00","#00FFFF","#0040FF","#C000FF"}, new[]{"Lila","#6A00FF","#D000FF","#FF2FA8","#D000FF"},
                 new[]{"Eis","#FFFFFF","#00D0FF","#0060FF","#00D0FF"}, new[]{"Feuer","#FF1500","#FF5A00","#FFA000","#FF2A00"}, new[]{"Neon","#FF00C8","#00E5FF","#7CFF00"}, new[]{"Sonnenuntergang","#FF3C00","#FF0080","#7A00FF"} };
-            var setRow = new WrapPanel(); if (p.Effect != "Fest") foreach (var s in sets)
-            {
-                var ss = s; var bar = new Border { Width = 34, Height = 16, CornerRadius = new CornerRadius(4), Background = U.Gradient(s.Skip(1)) }; var b = U.Btn("", () => { p.Colors = ss.Skip(1).ToList(); Changed(); });
-                b.Content = bar; b.Padding = new Thickness(5); b.Margin = new Thickness(0, 0, 6, 6); b.ToolTip = s[0]; System.Windows.Automation.AutomationProperties.SetName(b, "Farben " + s[0]); setRow.Children.Add(b);
-            }
+            if (p.Effect != "Fest") cols.Children.Add(M.Drop("Fertige", 116, () => sets.Select(z => new Opt(z[0], z.Skip(1).SequenceEqual(p.Colors), () => { p.Colors = z.Skip(1).ToList(); Changed(); }) { Look = U.Gradient(z.Skip(1)) })));
 
-            // Rechts: alles zum aktiven Profil. Links: die Profile selbst.
-            var body = U.Stack(nameBox, U.Small("Effekt"), eff); if (p.Effect == "Musik") MusicPart(body, p); if (p.Effect == "SignalRGB") SignalPart(body);
+            // Rechts: alles zum aktiven Licht. Links: die Lichter selbst.
+            var nameRow = new DockPanel(); foreach (var z in new[] { M.Ghost(M.Trash, "Licht löschen", DeleteProfile), M.Ghost(M.Copy, "Licht kopieren", () => Add(p.Copy())) }) { z.Margin = new Thickness(4, 0, 0, 0); DockPanel.SetDock(z, Dock.Right); nameRow.Children.Add(z); } nameRow.Children.Add(nameBox);
+            var body = U.Stack(nameRow, Space0(Slim(U.Row("Effekt", "", Pick2(p.Effect, Effects.Names, v => p.Effect = v))))); if (p.Effect == "Musik") MusicPart(body, p); if (p.Effect == "SignalRGB") SignalPart(body);
             else
             {
-                body.Children.Add(U.Small(p.Effect == "Fest" ? "Farbe" : "Farben")); if (p.Cover) CoverPart(body); else { body.Children.Add(cols); body.Children.Add(setRow); }
-                var cr = U.Row("Farben vom Song-Cover", "Wechselt mit jedem Lied.", U.Switch(p.Cover, v => { p.Cover = v; Changed(); })); cr.BorderThickness = new Thickness(0); body.Children.Add(cr);
+                if (p.Cover) CoverPart(body); else body.Children.Add(Space0(cols));
+                body.Children.Add(Slim(U.Row("Farben vom Song-Cover", "Wechselt mit jedem Lied.", U.Switch(p.Cover, v => { p.Cover = v; Changed(); }))));
             }
-            body.Children.Add(Slide("Helligkeit nur für dieses Licht", 10, 100, p.Brightness, v => p.Brightness = v));
-            if (Effects.HasSpeed(p.Effect) && p.Effect != "Musik") body.Children.Add(Slide("Tempo", 1, 100, p.Speed, v => p.Speed = v));
-            if (p.Effect == "Musik") { var mh = U.Hint(p.MusicStyle == "Live" ? "Bass kommt von unten, die Stimme wandert in der Mitte, die Snare schlägt an den Seiten ein und Hi-Hats laufen oben in der F-Reihe. Leise Stellen bleiben ruhig." : p.MusicStyle == "Feuer" ? "Der Bass gibt Gas. Feuer behält immer seine eigenen Farben." : p.MusicStyle == "Show" ? "Jeder Bass-Schlag löst etwas aus. Alle 16 Schläge und bei jedem Drop kommt ein neues Bild." : BeatEffects.Styles.Contains(p.MusicStyle) ? "Jeder Bass-Schlag löst etwas aus. Beim Drop rast eine helle Welle über alle Tasten." : "Die erste Farbe ist der Grund, die anderen zeigt die Musik. Die Balken passen sich leisen und lauten Liedern selbst an."); mh.Margin = new Thickness(0, 12, 0, 0); body.Children.Add(mh); }
-            if (Effects.HasDirection(p.Effect))
-            {
-                var d = new WrapPanel(); foreach (var n in Effects.Directions.Take(p.Effect == "Kreisel" || p.Effect == "Ringe" ? 2 : 5)) { string nn = n; d.Children.Add(Pill(n, n == p.Direction, () => { p.Direction = nn; Changed(); })); }
-                body.Children.Add(U.Small("Richtung")); body.Children.Add(d);
-            }
-            var fl = U.Row("Tippen blitzt auf", "Nur die gedrückte Taste.", U.Picker(p.FlashColor, 28, c => p.FlashColor = c, app.Save), U.Switch(p.Flash, v => { p.Flash = v; app.Save(); })); fl.BorderThickness = new Thickness(0); fl.Margin = new Thickness(0, 8, 0, 0); body.Children.Add(fl);
-            body.Children.Add(Space0(U.Wrap(U.Btn("Tasten bemalen", () => Go("Malen")), U.Btn("Kopieren", () => Add(p.Copy())), U.Btn("Löschen", DeleteProfile))));
+            if (Effects.HasDirection(p.Effect)) body.Children.Add(Slim(U.Row("Richtung", "", Pick2(p.Direction, Effects.Directions.Take(p.Effect == "Kreisel" || p.Effect == "Ringe" ? 2 : 5), v => p.Direction = v))));
+            body.Children.Add(Slim(U.Row("Tippen blitzt auf", "Nur die gedrückte Taste.", U.Picker(p.FlashColor, 28, c => p.FlashColor = c, app.Save), U.Switch(p.Flash, v => { p.Flash = v; app.Save(); }))));
+            body.Children.Add(Slide("Helligkeit", 10, 100, p.Brightness, v => p.Brightness = v)); if (Effects.HasSpeed(p.Effect) && p.Effect != "Musik") body.Children.Add(Slide("Tempo", 1, 100, p.Speed, v => p.Speed = v));
 
-            var plus = U.Btn("+ Neues Licht", () => { var n = p.Copy(); n.Name = "Neues Licht"; Add(n); }); plus.Margin = new Thickness(0); plus.VerticalAlignment = VerticalAlignment.Center; var head = new DockPanel { Margin = new Thickness(0, 0, 0, 12) }; DockPanel.SetDock(plus, Dock.Right); head.Children.Add(plus); head.Children.Add(U.Head("Licht"));
+            var plus = M.Icon(M.Plus, "Neues Licht", () => { var n = p.Copy(); n.Name = "Neues Licht"; Add(n); }); var bar = new DockPanel { Margin = new Thickness(0, 0, 0, 14) }; plus.Margin = new Thickness(8, 0, 0, 0); DockPanel.SetDock(plus, Dock.Right); bar.Children.Add(plus); var sd = SetDrop(); sd.Margin = new Thickness(18, 0, 0, 0); DockPanel.SetDock(sd, Dock.Right); bar.Children.Add(sd); bar.Children.Add(AllLight());
             var grid = new Grid(); grid.ColumnDefinitions.Add(new ColumnDefinition()); grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(372) });
-            grid.Children.Add(Scroller("a", U.Stack(head, SetChips(), AllLight(), tiles), new Thickness(16, 4, 14, 20)));
+            grid.Children.Add(Scroller("a", U.Stack(Header(""), bar, tiles), new Thickness(16, 4, 14, 20)));
             var box = new Border { BorderBrush = U.Res("Linie"), BorderThickness = new Thickness(1, 0, 0, 0), Margin = new Thickness(6, 6, 14, 16), Child = Scroller("b", body, new Thickness(22, 0, 14, 10)) }; Grid.SetColumn(box, 1); grid.Children.Add(box);
             return grid;
         }
+        static Border Slim(Border row) { row.BorderThickness = new Thickness(0); row.Padding = new Thickness(0, 7, 0, 7); return row; }
+        // Auswahl zum aktiven Licht
+        Button Pick2(string now, IEnumerable<string> all, Action<string> set) { return M.Choose(180, now, all.Select(n => new[] { n, n }), v => { set(v); Changed(); }); }
         void CoverPart(StackPanel body)
         {
             var row = new WrapPanel { MinHeight = 36 }; var song = U.Hint(""); Rgb[] shown = null; var old = onTick;
@@ -248,7 +244,7 @@ namespace Cockpit
             };
             onTick(); body.Children.Add(t); body.Children.Add(h); body.Children.Add(row);
             body.Children.Add(Slide("Dunkle Farben aufhellen", 0, 100, cfg.Active.Lift, v => cfg.Active.Lift = v));
-            body.Children.Add(U.Small("Ausschnitt verschieben")); body.Children.Add(U.Hint("In SignalRGB auf Beleuchtung, dann oben rechts Layout. Bei „" + SignalBridge.Shown + "“ auf das Auge klicken, dann das Feld ziehen oder an der Ecke größer machen."));
+            body.Children.Add(Slim(U.Row("Ausschnitt verschieben", "In SignalRGB auf Beleuchtung, dann oben rechts Layout. Bei „" + SignalBridge.Shown + "“ auf das Auge klicken, dann das Feld ziehen oder an der Ecke größer machen.")));
         }
         FrameworkElement PowerSlide()
         {
@@ -258,31 +254,23 @@ namespace Cockpit
             s.ValueChanged += (o, e) => { cfg.MusicPower = (int)Math.Round(s.Value); num.Text = say(cfg.MusicPower); app.SaveSoon(); }; s.MouseDoubleClick += (o, e) => s.Value = 0;
             var line = new Grid(); line.Children.Add(new Border { Width = 2, Height = 18, Background = U.Res("Leise"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false }); line.Children.Add(s);
             var ends = new DockPanel(); var less = U.Hint("schwächer"); var more = U.Hint("stärker"); DockPanel.SetDock(more, Dock.Right); ends.Children.Add(more); ends.Children.Add(less);
-            var head = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 16, 0, 4) }; head.Children.Add(U.Txt("Stärke", 14, "Text", true)); head.Children.Add(num);
-            var hint = U.Hint("Leise Musik wird automatisch ausgeglichen."); hint.Margin = new Thickness(0, 6, 0, 0); return U.Stack(head, line, ends, hint);
+            var head = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 16, 0, 4) }; head.Children.Add(U.Txt("Stärke", 14, "Text", true)); head.Children.Add(num); head.Children.Add(M.Info("Leise Musik wird automatisch ausgeglichen.")); return U.Stack(head, line, ends);
         }
         void MusicPart(StackPanel body, Profile p)
         {
-            var st = new WrapPanel(); foreach (var n in Effects.MusicStyles) { string nn = n; st.Children.Add(Pill(n, n == p.MusicStyle, () => { p.MusicStyle = nn; Changed(); })); }
-            var hear = U.Hint(""); hear.Margin = new Thickness(0, 2, 0, 0); var from = new WrapPanel();
-            Action<List<string>> fill = apps =>
-            {
-                from.Children.Clear(); string cur = cfg.MusicSource;
-                if (cur != "auto" && cur != "alle" && !apps.Contains(cur, StringComparer.OrdinalIgnoreCase)) apps.Insert(0, cur);
-                foreach (var s in new[] { "auto", "alle" }.Concat(apps)) { string ss = s; from.Children.Add(Pill(s == "auto" ? "Automatisch" : s == "alle" ? "Alle Geräusche" : MusicListener.Nice(s), s.Equals(cur, StringComparison.OrdinalIgnoreCase), () => { cfg.MusicSource = ss; Changed(); })); }
-            };
-            fill(soundApps.ToList());
+            string tell = p.MusicStyle == "Live" ? "Bass kommt von unten, die Stimme wandert in der Mitte, die Snare schlägt an den Seiten ein und Hi-Hats laufen oben in der F-Reihe." : p.MusicStyle == "Feuer" ? "Der Bass gibt Gas. Feuer behält immer seine eigenen Farben." : p.MusicStyle == "Show" ? "Jeder Bass-Schlag löst etwas aus. Alle 16 Schläge und bei jedem Drop kommt ein neues Bild." : BeatEffects.Styles.Contains(p.MusicStyle) ? "Jeder Bass-Schlag löst etwas aus. Beim Drop rast eine helle Welle über alle Tasten." : "Die erste Farbe ist der Grund, die anderen zeigt die Musik.";
+            var hear = U.Hint(""); Func<string, string> say = n => n == "auto" ? "Automatisch" : n == "alle" ? "Alle Geräusche" : MusicListener.Nice(n);
+            var from = M.Drop(say(cfg.MusicSource), 180, () => new[] { "auto", "alle" }.Concat(soundApps).Concat(new[] { cfg.MusicSource }).Distinct(StringComparer.OrdinalIgnoreCase).Select(n => new Opt(say(n), n.Equals(cfg.MusicSource, StringComparison.OrdinalIgnoreCase), () => { cfg.MusicSource = n; Changed(); })));
             System.Threading.ThreadPool.QueueUserWorkItem(_ =>
             {
                 List<string> l; try { l = MusicListener.Apps().Select(a => a.Name).Distinct(StringComparer.OrdinalIgnoreCase).Where(n => !NoMusic.Contains(n)).OrderBy(n => n).ToList(); } catch (Exception) { return; }
-                Dispatcher.BeginInvoke(new Action(() => { if (l.SequenceEqual(soundApps)) return; soundApps = l; fill(l.ToList()); }));
+                Dispatcher.BeginInvoke(new Action(() => { soundApps = l; }));
             });
             onTick = () => { string h = en.Music.Hearing; hear.Text = !en.Music.Want ? "" : h == "" ? (cfg.MusicSource == "auto" ? "Gerade läuft keine Musik-App." : MusicListener.Nice(cfg.MusicSource) + " spielt gerade nichts ab.") : cfg.MusicSource == "alle" ? "Hört auf alles, was der PC abspielt." : "Hört gerade auf " + h + "."; };
-            foreach (var x in new UIElement[] { U.Small("Stil"), st, PowerSlide(), U.Small("Musik kommt von"), from, hear }) body.Children.Add(x);
+            foreach (var x in new UIElement[] { Slim(U.Row("Stil", tell, Pick2(p.MusicStyle, Effects.MusicStyles, v => p.MusicStyle = v))), Slim(U.Row("Musik von", "", from)), hear, PowerSlide() }) body.Children.Add(x);
         }
         static List<string> soundApps = new List<string>();
         static readonly HashSet<string> NoMusic = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "wallpaper64", "wallpaper32", "SignalRgb", "MedalEncoder", "claude", "steam", "ShellExperienceHost", "svchost", "audiodg" };
-        static Button Pill(string s, bool on, Action a) { var b = U.Chip(s, on, a); b.Padding = new Thickness(11, 6, 11, 7); b.Margin = new Thickness(0, 0, 6, 6); return b; }
         void Changed() { app.Save(); Go(Page); }
         void Add(Profile n) { cfg.Profiles = cfg.Profiles.Concat(new[] { n }).ToList(); var s = cfg.Set(); if (s != null) s.Items.Add(n.Id); app.Activate(n.Id); }
         void DeleteProfile()
@@ -292,10 +280,10 @@ namespace Cockpit
             string id = cfg.Active.Id; cfg.Profiles = cfg.Profiles.Where(x => x.Id != id).ToList(); cfg.Games = cfg.Games.Where(x => x.ProfileId != id).ToList(); foreach (var s in cfg.Sets) s.Items.Remove(id); app.Activate(cfg.InSet()[0].Id);
         }
         // ---------- Profile ----------
-        WrapPanel SetChips()
+        Button SetDrop()
         {
-            var w = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) }; w.Children.Add(Pill("Alle Lichter", cfg.Set() == null, () => app.UseSet("")));
-            foreach (var s in cfg.Sets) { string id = s.Id; w.Children.Add(Pill(s.Name, id == cfg.SetId, () => app.UseSet(id))); } return w;
+            var now = cfg.Set(); return M.Drop(now == null ? "Alle Lichter" : now.Name, 190, () => new[] { new Opt("Alle Lichter", now == null, () => app.UseSet("")) }.Concat(cfg.Sets.Select(z => new Opt(z.Name, z == now, () => app.UseSet(z.Id))))
+                .Concat(new[] { Page == "Profile" ? new Opt("Neues Profil", false, () => { NewSet(); Go("Profile"); }, M.Plus, "Eigene") : new Opt("Profile ändern", false, () => Go("Profile"), M.Edit, "Eigene") }), "\uE81E");
         }
         void NewSet()
         {
@@ -309,13 +297,12 @@ namespace Cockpit
         }
         FrameworkElement SetPage()
         {
-            var set = cfg.Set(); var chips = SetChips(); chips.Children.Add(Pill("+ Neues Profil", false, NewSet));
-            var page = U.Stack(U.Head("Profile"), U.Sub("Pack in ein Profil nur die Lichter, die du willst. Fn + Pfeil links / rechts schaltet dann nur noch durch diese."), chips);
-            if (set == null) { page.Children.Add(Note("Hier sind immer alle Lichter dabei. Such dir oben ein Profil aus oder mach ein neues.")); return page; }
+            var set = cfg.Set(); var page = U.Stack(Header("Pack in ein Profil nur die Lichter, die du willst. Fn + Pfeil links / rechts schaltet dann nur noch durch diese. Die Zahl zeigt die Reihenfolge.", SetDrop(), M.Icon(M.Plus, "Neues Profil", () => { NewSet(); Go("Profile"); })));
+            if (set == null) { page.Children.Add(Lead(cfg.Sets.Count == 0 ? "Noch kein Profil. Mach dir oben rechts eins." : "Such dir oben rechts ein Profil aus.")); return page; }
             var name = new TextBox { Text = set.Name, MaxLength = 24, Width = 260 }; Action rename = () => { string t = name.Text.Trim(); if (t != "" && t != set.Name) { set.Name = t; app.Save(); app.BuildTray(); Go("Profile"); } };
             name.LostFocus += (o, e) => { if (Page == "Profile") rename(); }; name.KeyDown += (o, e) => { if (e.Key == System.Windows.Input.Key.Enter) rename(); };
-            var del = U.Btn("Profil löschen", () => { if (MessageBox.Show(this, "Profil „" + set.Name + "“ löschen? Die Lichter selbst bleiben.", App.Name, MessageBoxButton.YesNo) != MessageBoxResult.Yes) return; cfg.Sets.Remove(set); app.UseSet(""); }); del.Margin = new Thickness(10, 0, 0, 0);
-            page.Children.Add(U.Wrap(name, del)); page.Children.Add(U.Small("Klick an, was rein soll")); var tiles = new System.Windows.Controls.Primitives.UniformGrid { Columns = 5, Margin = new Thickness(-10, 0, 0, 4) }; var order = cfg.InSet().Select(p => p.Id).ToList();
+            var del = M.Icon(M.Trash, "Profil löschen", () => { if (MessageBox.Show(this, "Profil „" + set.Name + "“ löschen? Die Lichter selbst bleiben.", App.Name, MessageBoxButton.YesNo) != MessageBoxResult.Yes) return; cfg.Sets.Remove(set); app.UseSet(""); }); del.Margin = new Thickness(10, 0, 0, 0);
+            var edit = U.Wrap(name, del); edit.Margin = new Thickness(0, 0, 0, 10); page.Children.Add(edit); page.Children.Add(Lead("Klick an, was rein soll.")); var tiles = new System.Windows.Controls.Primitives.UniformGrid { Columns = 5, Margin = new Thickness(-10, 0, 0, 4) }; var order = cfg.InSet().Select(p => p.Id).ToList();
             foreach (var x in cfg.Profiles)
             {
                 var q = x; int at = order.IndexOf(q.Id); bool on = at >= 0; var mini = new MiniKeyboard(q) { Opacity = on ? 1 : 0.35 }; minis.Add(mini);
@@ -324,16 +311,16 @@ namespace Cockpit
                 var b = U.Btn("", () => Toggle(set, q.Id)); b.Content = U.Stack(mini, line); b.Padding = new Thickness(10, 10, 10, 8); b.Margin = new Thickness(0, 0, 6, 6); b.HorizontalContentAlignment = HorizontalAlignment.Stretch;
                 System.Windows.Automation.AutomationProperties.SetName(b, q.Name + (on ? ", dabei" : ", nicht dabei")); b.Background = on ? U.Res("Gewaehlt") : Brushes.Transparent; tiles.Children.Add(b);
             }
-            page.Children.Add(tiles); page.Children.Add(Note("Die Zahl zeigt die Reihenfolge beim Durchschalten.")); return page;
+            page.Children.Add(tiles); return page;
         }
         // Dieselbe Helligkeit wie Fn + Pfeil hoch / runter
         TextBlock allLight;
         FrameworkElement AllLight()
         {
             allLight = U.Txt(cfg.Light + " %", 15, "Text", true); allLight.Width = 52; allLight.TextAlignment = TextAlignment.Center; allLight.VerticalAlignment = VerticalAlignment.Center;
-            var less = U.Btn("\u2212", () => app.SetLight((cfg.Light + 9) / 10 * 10 - 10)); var more = U.Btn("+", () => app.SetLight(cfg.Light / 10 * 10 + 10)); foreach (var b in new[] { less, more }) { b.Margin = new Thickness(0); b.Width = 38; b.Padding = new Thickness(0, 6, 0, 7); }
+            var less = U.Btn("\u2212", () => app.SetLight((cfg.Light + 9) / 10 * 10 - 10)); var more = U.Btn("+", () => app.SetLight(cfg.Light / 10 * 10 + 10)); foreach (var b in new[] { less, more }) { b.Margin = new Thickness(0); b.Width = 38; b.Height = 36; b.Padding = new Thickness(0, 5, 0, 7); }
             System.Windows.Automation.AutomationProperties.SetName(less, "Dunkler"); System.Windows.Automation.AutomationProperties.SetName(more, "Heller");
-            var row = U.Row("Helligkeit der ganzen Tastatur", cfg.FnArrows ? "Fn + Pfeil hoch / runter oder das Rad im Helligkeits-Modus." : "Gilt für alle Lichter.", less, allLight, more); row.BorderThickness = new Thickness(0); row.Margin = new Thickness(0, 0, 0, 10); return row;
+            var row = new StackPanel { Orientation = Orientation.Horizontal }; var pic = U.Icon(M.Sun, 18, "Leise"); pic.Margin = new Thickness(0, 0, 12, 0); foreach (var x in new UIElement[] { pic, less, allLight, more, M.Info("Helligkeit der ganzen Tastatur. Geht auch mit Fn + Pfeil hoch / runter oder mit dem Rad im Helligkeits-Modus.") }) row.Children.Add(x); return row;
         }
         FrameworkElement Slide(string title, int min, int max, int val, Action<int> live)
         {
@@ -346,16 +333,14 @@ namespace Cockpit
         // ---------- Malen ----------
         StackPanel PaintPage()
         {
-            var p = cfg.Active; var groups = new WrapPanel();
-            foreach (var g in Layout.Groups) { var gg = g; groups.Children.Add(U.Btn(g.Key, () => { PaintKeys(gg.Value); app.Save(); Go("Malen"); })); }
-            var colors = new WrapPanel();
+            var p = cfg.Active; var colors = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
             foreach (var c in new[] { "#9000FF", "#C800FF", "#FF00C8", "#FF0000", "#FF7A00", "#FFE600", "#00FF40", "#00FFB0", "#00E5FF", "#0060FF", "#FFFFFF" })
             { string cc = c; var s = U.Swatch(c, 34); s.Margin = new Thickness(0, 0, 8, 8); s.Click += (o, e) => { brush = cc; erase = false; Go("Malen"); }; colors.Children.Add(s); }
-            var cur = U.Picker(brush, 44, c => { brush = c; erase = false; }, () => Go("Malen")); cur.ToolTip = "Deine Pinselfarbe, klicken für eigene Farbe";
-            return U.Stack(U.Head("Malen"), U.Sub("Farbe wählen und oben auf der Tastatur über die Tasten ziehen. Gemalte Tasten behalten ihre Farbe, alle anderen folgen dem Effekt."),
-                U.Panel(U.Row("Pinsel", erase ? "Radierer: Die Taste folgt wieder dem Effekt." : "Du malst im Licht „" + p.Name + "“.", cur, U.Chip("Pinsel", !erase, () => { erase = false; Go("Malen"); }), U.Chip("Radierer", erase, () => { erase = true; Go("Malen"); }))),
-                U.Small("Schnellfarben"), colors, U.Small("Ganze Bereiche auf einmal"), groups, U.Small("Aufräumen"),
-                U.Wrap(U.Btn("Alles Gemalte entfernen (" + p.Paint.Count + " Tasten)", () => { p.Paint = new Dictionary<string, string>(); app.Save(); Go("Malen"); })));
+            var cur = U.Picker(brush, 56, c => { brush = c; erase = false; }, () => Go("Malen")); cur.ToolTip = "Deine Farbe, klicken zum Mischen"; cur.Margin = new Thickness(0, 0, 18, 8); cur.Opacity = erase ? 0.35 : 1;
+            var tools = U.Wrap(M.Icon("\uED63", "Pinsel", () => { erase = false; Go("Malen"); }, !erase), M.Icon("\uE75C", "Radierer: Die Taste folgt wieder dem Effekt", () => { erase = true; Go("Malen"); }, erase),
+                M.Drop(erase ? "Bereich radieren" : "Bereich füllen", 190, () => Layout.Groups.Select(g => new Opt(g.Key, false, () => { PaintKeys(g.Value); app.Save(); Go("Malen"); })), "\uE771"));
+            if (p.Paint.Count > 0) tools.Children.Add(M.Icon(M.Trash, "Alles Gemalte entfernen (" + p.Paint.Count + " Tasten)", () => { p.Paint = new Dictionary<string, string>(); app.Save(); Go("Malen"); }));
+            var line = new DockPanel { Margin = new Thickness(0, 4, 0, 14) }; DockPanel.SetDock(cur, Dock.Left); line.Children.Add(cur); line.Children.Add(colors); return U.Stack(Header("Gemalte Tasten behalten ihre Farbe, alle anderen folgen dem Effekt. Du malst im Licht „" + p.Name + "“."), Lead("Farbe wählen, dann oben über die Tasten ziehen."), line, tools);
         }
         void PaintKeys(IEnumerable<string> ids)
         {
@@ -365,57 +350,40 @@ namespace Cockpit
         // ---------- Anzeigen ----------
         StackPanel StatusPage()
         {
-            var style = new WrapPanel(); foreach (var s in new[] { "F5", "F-Reihe", "Alles" }) { string ss = s; style.Children.Add(U.Chip(s == "F5" ? "Nur F5" : s == "Alles" ? "Alles rot" : s, cfg.MicStyle == s, () => { cfg.MicStyle = ss; app.Save(); Go("Anzeigen"); en.Test("mic"); })); }
-            Tight(style);
-            return U.Stack(U.Head("Anzeigen"), U.Sub("Die Tastatur zeigt dir, was gerade an, gesperrt oder stumm ist. „Zeigen“ führt es dir 3 Sekunden vor."),
+            var style = M.Choose(130, cfg.MicStyle, new[] { new[] { "F5", "Nur F5" }, new[] { "F-Reihe", "F-Reihe" }, new[] { "Alles", "Alles" } }, v => { cfg.MicStyle = v; app.Save(); Go("Anzeigen"); en.Test("mic"); });
+            return U.Stack(Header("Die Tastatur zeigt dir, was gerade an, gesperrt oder stumm ist. Das Auge führt es dir 3 Sekunden vor."),
                 U.Panel(
-                U.KeyRow(U.Cap("F5", cfg.MicColor), "Mikro ist stumm", "Umschalten mit Fn + F5. Was soll sich färben?", Demo("mic"), style, Pick(cfg.MicColor, c => cfg.MicColor = c), U.Switch(cfg.MicOn, v => { cfg.MicOn = v; app.Save(); })),
-                U.KeyRow(U.Cap("Win", cfg.WinLockColor), "Windows-Taste ist gesperrt", "Umschalten mit Fn + Windows.", Demo("winlock"), Pick(cfg.WinLockColor, c => cfg.WinLockColor = c), U.Switch(cfg.WinLockOn, v => { cfg.WinLockOn = v; app.Save(); })),
-                U.KeyRow(U.Cap("Caps", cfg.CapsColor), "Caps Lock ist an", "Die Caps-Taste bekommt ihre eigene Farbe.", Demo("caps"), Pick(cfg.CapsColor, c => cfg.CapsColor = c), U.Switch(cfg.CapsOn, v => { cfg.CapsOn = v; app.Save(); })),
-                U.KeyRow(U.Cap("A – Z", cfg.CapsColor), "Bei Caps auch alle Buchstaben färben", "Unübersehbar, falls du es oft vergisst.", U.Switch(cfg.CapsLetters, v => { cfg.CapsLetters = v; app.Save(); }))),
-                U.Panel(
+                U.KeyRow(U.Cap("F5", cfg.MicColor), "Mikro ist stumm", "Umschalten mit Fn + F5.", Demo("mic"), style, Pick(cfg.MicColor, c => cfg.MicColor = c), U.Switch(cfg.MicOn, v => { cfg.MicOn = v; app.Save(); })),
                 U.KeyRow(U.Cap("F9", cfg.SoundColor), "Ton ist stumm", "Umschalten mit Fn + F9.", Demo("sound"), Pick(cfg.SoundColor, c => cfg.SoundColor = c), U.Switch(cfg.SoundOn, v => { cfg.SoundOn = v; app.Save(); })),
+                U.KeyRow(U.Cap("Win", cfg.WinLockColor), "Windows-Taste ist gesperrt", "Umschalten mit Fn + Windows.", Demo("winlock"), Pick(cfg.WinLockColor, c => cfg.WinLockColor = c), U.Switch(cfg.WinLockOn, v => { cfg.WinLockOn = v; app.Save(); })),
+                U.KeyRow(U.Cap("Caps", cfg.CapsColor), "Caps Lock ist an", "", Demo("caps"), M.Choose(130, cfg.CapsLetters ? "a" : "", new[] { new[] { "", "Nur Caps" }, new[] { "a", "Alle Buchstaben" } }, v => { cfg.CapsLetters = v == "a"; app.Save(); Go("Anzeigen"); }), Pick(cfg.CapsColor, c => cfg.CapsColor = c), U.Switch(cfg.CapsOn, v => { cfg.CapsOn = v; app.Save(); })),
+                U.KeyRow(U.Cap("Num", cfg.NumColor), "Num Lock ist an", "", Pick(cfg.NumColor, c => cfg.NumColor = c), U.Switch(cfg.NumOn, v => { cfg.NumOn = v; app.Save(); })),
                 U.KeyRow(U.Cap("1 – 0", cfg.VolumeColor), "Lautstärke-Balken", "Drehst du am Rad, zeigen die Zahlen kurz, wie laut es ist.", Demo("volume"), Pick(cfg.VolumeColor, c => cfg.VolumeColor = c), U.Switch(cfg.VolumeBar, v => { cfg.VolumeBar = v; app.Save(); })),
-                U.KeyRow(U.Cap("Num", cfg.NumColor), "Num Lock ist an", "Die Num-Taste färbt sich.", Pick(cfg.NumColor, c => cfg.NumColor = c), U.Switch(cfg.NumOn, v => { cfg.NumOn = v; app.Save(); }))),
-                U.Panel(U.Row("Einblendung auf dem Bildschirm", "Kurzer Hinweis unten in der Mitte. Über Spielen nur im randlosen Fenstermodus sichtbar.", U.Btn("Zeigen", () => app.Osd.Say("Mikro stumm", "#FF3040")), U.Switch(cfg.Overlay, v => { cfg.Overlay = v; app.Save(); }))),
-                Note("Ist die Farbe gleich wie der Hintergrund, nimmt HEX automatisch Weiß oder Rot, damit du sie siehst."));
+                U.KeyRow(U.Icon("\uE7F4", 20, "Leise"), "Hinweis auf dem Bildschirm", "Kurz unten in der Mitte. Über Spielen nur im randlosen Fenstermodus sichtbar.", M.Ghost(M.Eye, "Zeigen", () => app.Osd.Say("Mikro stumm", "#FF3040")), U.Switch(cfg.Overlay, v => { cfg.Overlay = v; app.Save(); }))));
         }
         Button Pick(string hex, Action<string> set) { return U.Picker(hex, 28, set, () => { app.Save(); Go("Anzeigen"); }); }
-        static FrameworkElement Tight(Panel w) { foreach (FrameworkElement c in w.Children) c.Margin = new Thickness(6, 0, 0, 0); return w; }
-        Button Demo(string what) { return U.Btn("Zeigen", () => en.Test(what)); }
+        Button Demo(string what) { return M.Ghost(M.Eye, "Zeigen", () => en.Test(what)); }
         static TextBlock Note(string s) { var t = U.Hint(s); t.Margin = new Thickness(0, 14, 0, 0); t.MaxWidth = 640; t.HorizontalAlignment = HorizontalAlignment.Left; return t; }
 
         // ---------- Mikro & Ton ----------
         StackPanel AudioPage()
         {
-            var mic = U.Btn("", audio.ToggleMic, true); mic.Padding = new Thickness(18, 10, 18, 10); mic.Margin = new Thickness(0, 0, 0, 8);
-            var vol = new Slider { Minimum = 0, Maximum = 100, Value = audio.Volume * 100, Width = 280 }; var vt = U.Hint(""); vt.Width = 40; vt.TextAlignment = TextAlignment.Right; bool busy = false;
-            vol.ValueChanged += (o, e) => { if (!busy) audio.SetVolume((float)(vol.Value / 100)); };
-            var mute = U.Btn("", audio.ToggleSound);
+            var micText2 = U.Txt("", 16, "Text", true); var micPic = U.Icon("", 22, "Text"); micPic.Margin = new Thickness(0, 0, 14, 0); var ml = new StackPanel { Orientation = Orientation.Horizontal }; ml.Children.Add(micPic); ml.Children.Add(micText2); var mic = U.Btn("", audio.ToggleMic); mic.Content = ml; mic.Padding = new Thickness(20, 14, 24, 15); mic.Margin = new Thickness(0, 2, 0, 14); mic.HorizontalAlignment = HorizontalAlignment.Left; mic.ToolTip = "Klick: Mikro stumm oder an";
+            var vol = new Slider { Minimum = 0, Maximum = 100, Value = audio.Volume * 100, Width = 280 }; var vt = U.Hint(""); vt.Width = 40; vt.TextAlignment = TextAlignment.Right; bool busy = false; vol.ValueChanged += (o, e) => { if (!busy) audio.SetVolume((float)(vol.Value / 100)); }; var mute = M.Icon("", "Ton stumm oder an", audio.ToggleSound); var muteIcon = (TextBlock)mute.Content;
             onTick = () =>
             {
-                mic.Content = !audio.HasMic ? "Kein Mikro gefunden" : audio.MicMuted ? "Mikro ist stumm. Klick zum Einschalten" : "Mikro ist an. Klick zum Stummschalten";
-                mic.Background = U.Res(audio.MicMuted ? "Rot" : "AkzentTief"); mic.Foreground = audio.MicMuted ? Brushes.White : U.Res("Grund"); mute.Content = audio.SoundMuted ? "Ton einschalten" : "Ton stumm";
-                if (!vol.IsMouseCaptureWithin) { busy = true; vol.Value = audio.Volume * 100; busy = false; }
-                vt.Text = Math.Round(audio.Volume * 100) + " %";
+                micText2.Text = !audio.HasMic ? "Kein Mikro gefunden" : audio.MicMuted ? "Mikro ist stumm" : "Mikro ist an"; micPic.Text = audio.MicMuted ? "\uEC54" : "\uE720"; mic.Background = U.Res(audio.MicMuted ? "Rot" : "Erhoben"); muteIcon.Text = audio.SoundMuted ? "\uE74F" : "\uE767"; mute.Background = U.Res(audio.SoundMuted ? "Rot" : "Erhoben");
+                if (!vol.IsMouseCaptureWithin) { busy = true; vol.Value = audio.Volume * 100; busy = false; } vt.Text = Math.Round(audio.Volume * 100) + " %";
             };
-            onTick();
-            var list = new List<UIElement>();
-            foreach (var m in audio.Mics)
+            onTick(); Func<Mic, bool> used = m => cfg.MicIds.Contains(m.Id) || cfg.MicIds.Count == 0 && m.Auto; int n = audio.Mics.Count(used); var first = audio.Mics.FirstOrDefault(used);
+            var pick = M.Drop(n == 0 ? "Keins" : n == 1 ? first.Name : n + " Mikros", 320, () => audio.Mics.Select(m => new Opt(m.Name + (m.IsDefault ? "  (Standard)" : ""), used(m), () =>
             {
-                var mm = m; bool on = cfg.MicIds.Contains(m.Id);
-                list.Add(U.Row(m.Name, m.IsDefault ? "Standard in Windows" : "", U.Switch(on || (cfg.MicIds.Count == 0 && m.Auto), v =>
-                {
-                    var l = cfg.MicIds.Count == 0 ? audio.Mics.Where(z => z.Auto).Select(z => z.Id).ToList() : cfg.MicIds.ToList();
-                    l.Remove(mm.Id); if (v) l.Add(mm.Id); cfg.MicIds = l; app.Save(); audio.Refresh();
-                })));
-            }
-            var learn = U.Btn("Neu anlernen", () => { }); learn.Click += (o, e) => { learn.Content = "Jetzt Fn + F5 drücken …"; app.Learn(ok => { learn.Content = ok ? "Gelernt" : "Kam kein Signal an"; }); };
-            return U.Stack(U.Head("Mikro & Ton"), U.Sub("Schaltet das Mikro direkt in Windows stumm. Damit hört dich kein Programm mehr, das eines der unten eingeschalteten Mikros benutzt, auch Discord nicht."),
-                U.Wrap(mic), U.Panel(U.Row("Lautstärke", "", vol, vt, mute),
-                U.KeyRow(U.Caps("Fn + F5"), "Schaltet das Mikro", "Klappt auch im Spiel. Reagiert die Taste nicht, einmal neu anlernen.", learn, U.Switch(cfg.MicKeyOn, v => { cfg.MicKeyOn = v; app.Save(); }))),
-                U.Small("Welche Mikros sollen stumm werden?"), U.Panel(list.ToArray()),
-                U.Small("Musik steuern"), U.Wrap(U.Btn("Zurück", () => App.Media(0xB1)), U.Btn("Play / Pause", () => App.Media(0xB3)), U.Btn("Weiter", () => App.Media(0xB0)), U.Btn("Windows-Toneinstellungen", () => App.Open("ms-settings:sound"))));
+                var l = cfg.MicIds.Count == 0 ? audio.Mics.Where(z => z.Auto).Select(z => z.Id).ToList() : cfg.MicIds.ToList(); if (!l.Remove(m.Id)) l.Add(m.Id); cfg.MicIds = l; app.Save(); audio.Refresh(); Dispatcher.BeginInvoke(new Action(() => { if (Page == "Mikro & Ton") Go(Page); }), DispatcherPriority.Background);
+            })), "\uE720");
+            return U.Stack(Header("Schaltet das Mikro direkt in Windows stumm. Dann hört dich kein Programm mehr, auch Discord nicht."), mic,
+                U.Panel(U.Row("Welches Mikro", "Diese Mikros werden stumm.", pick), U.KeyRow(U.Caps("Fn + F5"), "Schaltet das Mikro", "Klappt auch im Spiel. Reagiert die Taste nicht, einmal neu anlernen.", M.Ghost(M.Reload, "Neu anlernen: danach Fn + F5 drücken", () => { app.Osd.Say("Jetzt Fn + F5 drücken", "#FFFFFF"); app.Learn(ok => app.Osd.Say(ok ? "Gelernt" : "Kein Signal angekommen", ok ? "#30E080" : "#FF3040")); }), U.Switch(cfg.MicKeyOn, v => { cfg.MicKeyOn = v; app.Save(); })),
+                U.Row("Lautstärke", "", vol, vt, mute, M.Ghost("\uE713", "Windows-Toneinstellungen", () => App.Open("ms-settings:sound"))),
+                U.Row("Musik", "", M.Icon("\uE892", "Voriges Lied", () => App.Media(0xB1)), M.Icon(M.Play, "Play / Pause", () => App.Media(0xB3)), M.Icon("\uE893", "Nächstes Lied", () => App.Media(0xB0)))));
         }
 
         // ---------- Kombis ----------
@@ -440,7 +408,7 @@ namespace Cockpit
         string search = "";
         StackPanel ComboPage()
         {
-            var results = new StackPanel(); var box = new TextBox { Text = search, Width = 320, HorizontalAlignment = HorizontalAlignment.Left };
+            var results = new StackPanel(); var box = new TextBox { Text = search, Width = 220, Height = 36 }; System.Windows.Automation.AutomationProperties.SetName(box, "Suchen");
             Action fill = () =>
             {
                 results.Children.Clear(); string s = search.Trim().ToLowerInvariant(); int found = 0;
@@ -461,30 +429,31 @@ namespace Cockpit
             };
             box.TextChanged += (o, e) => { search = box.Text; fill(); }; fill();
             var ok = new TextBox { Width = 170 }; var ot = new TextBox { Width = 300 };
-            var add = U.Btn("Hinzufügen", () => { if (ok.Text.Trim() == "" || ot.Text.Trim() == "") return; cfg.Own = cfg.Own.Concat(new[] { new OwnCombo { Keys = ok.Text.Trim(), Text = ot.Text.Trim() } }).ToList(); app.Save(); Go("Kombis"); });
-            return U.Stack(U.Head("Kombis"), U.Sub("Klick eine Kombi an, dann leuchten genau diese Tasten 4 Sekunden lang auf deiner Tastatur."), U.Hint("Suchen"), box, results,
-                U.Small("Eigene Kombi merken"), U.Wrap(U.Stack(U.Hint("Tasten"), ok), Space(U.Stack(U.Hint("Was macht sie?"), ot)), Space(U.Stack(U.Hint(" "), add))));
+            var add = M.Icon(M.Plus, "Merken", () => { if (ok.Text.Trim() == "" || ot.Text.Trim() == "") return; cfg.Own = cfg.Own.Concat(new[] { new OwnCombo { Keys = ok.Text.Trim(), Text = ot.Text.Trim() } }).ToList(); app.Save(); Go("Kombis"); });
+            return U.Stack(Header("Klick eine Kombi an, dann leuchten genau diese Tasten 4 Sekunden lang auf deiner Tastatur.", U.Icon("\uE721", 16, "Leise"), box), results,
+                U.Small("Eigene merken"), U.Wrap(U.Stack(U.Hint("Tasten"), ok), Space(U.Stack(U.Hint("Was macht sie?"), ot)), Space(U.Stack(U.Hint(" "), add))));
         }
         static FrameworkElement Space(FrameworkElement e) { e.Margin = new Thickness(10, 0, 0, 0); return e; }
 
         // ---------- Spiele ----------
+        static readonly HashSet<string> NoGame = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "chrome", "opera", "msedge", "firefox", "brave", "Discord", "DiscordPTB", "Spotify", "OneDrive", "Taskmgr", "powershell", "WindowsTerminal", "cmd", "crosvm", "notepad", "steam", "EpicGamesLauncher", "MedalEncoder", "Medal", "obs64" };
+        void AddGame(string process)
+        {
+            if (!cfg.Games.Any(g => g.Process.Equals(process, StringComparison.OrdinalIgnoreCase))) { cfg.Games = cfg.Games.Concat(new[] { new GameRule { Process = process, ProfileId = cfg.Profiles.Any(p => p.Id == "zocken") ? "zocken" : cfg.ActiveId } }).ToList(); app.Save(); } Go("Spiele");
+        }
         StackPanel GamesPage()
         {
-            var rules = new List<UIElement>();
-            foreach (var g in cfg.Games)
+            Func<IEnumerable<Opt>> open = () => App.RunningPrograms().Where(n => !NoGame.Contains(n) && !cfg.Games.Any(g => g.Process.Equals(n, StringComparison.OrdinalIgnoreCase))).Select(n => new Opt(MusicListener.Nice(n), false, () => AddGame(n), "\uE7FC", "Gerade offen"))
+                .Concat(new[] { new Opt("Datei wählen …", false, () => { string f = FileDialog("Welches Spiel?", "Programme|*.exe"); if (f != null) AddGame(Path.GetFileNameWithoutExtension(f)); }, "\uE8B7", "Nicht dabei?") });
+            var s = U.Stack(Header("Ist das Spiel vorne, stellt HEX Licht und Speed Tap so ein. Danach ist alles wieder wie vorher.", M.Drop("Spiel hinzufügen", 190, open, M.Plus, null, cfg.Games.Count == 0)));
+            if (cfg.Games.Count == 0) s.Children.Add(Lead("Noch kein Spiel. HEX merkt sich jedes, das du hinzufügst.")); var rows = new List<UIElement>();
+            foreach (var x in cfg.Games)
             {
-                var gg = g; var w = new WrapPanel(); Action<string, bool, Action> chip = (t, on, a) => { var c = U.Chip(t, on, () => { a(); app.Save(); Go("Spiele"); }); c.FontSize = 13; c.Padding = new Thickness(10, 5, 10, 5); w.Children.Add(c); };
-                chip("So lassen", string.IsNullOrEmpty(g.ProfileId), () => gg.ProfileId = ""); foreach (var p in cfg.Profiles) { var pp = p; chip(p.Name, p.Id == g.ProfileId, () => gg.ProfileId = pp.Id); } var lights = w;
-                w = new WrapPanel(); bool cs = g.Process.Equals("cs2", StringComparison.OrdinalIgnoreCase); if (!cs) for (int i = 0; i < 3; i++) { int v = i; chip(new[] { "So lassen", "An", "Aus" }[i], g.Tap == i, () => gg.Tap = v); }
-                var title = U.Row(MusicListener.Nice(g.Process), "", U.Btn("Entfernen", () => { cfg.Games = cfg.Games.Where(z => z != gg).ToList(); app.Save(); Go("Spiele"); })); title.BorderThickness = new Thickness(0); title.Padding = new Thickness(0, 12, 0, 0);
-                rules.Add(new Border { Child = U.Stack(title, Gap2(U.Hint("Licht")), lights, Gap2(U.Hint(cs ? "Speed Tap: in CS2 verboten, deshalb kannst du es hier nicht anschalten." : "Speed Tap")), w), Padding = new Thickness(0, 0, 0, 8), BorderBrush = U.Res("Linie"), BorderThickness = new Thickness(0, 0, 0, 1), Tag = "zeile" });
+                var g = x; Action keep = () => { app.Save(); Go("Spiele"); }; var now = cfg.Profiles.FirstOrDefault(p => p.Id == g.ProfileId);
+                rows.Add(U.Row(MusicListener.Nice(g.Process), "", M.Drop(now == null ? "Licht bleibt" : now.Name, 200, () => new[] { new Opt("Licht bleibt", now == null, () => { g.ProfileId = ""; keep(); }, M.Sun) }.Concat(cfg.Profiles.Select(p => new Opt(p.Name, p == now, () => { g.ProfileId = p.Id; keep(); }) { Look = U.Gradient(p.Colors) })), M.Sun, now == null ? null : U.Gradient(now.Colors)),
+                    M.Choose(190, g.Tap.ToString(), new[] { new[] { "0", "Speed Tap bleibt" }, new[] { "1", "Speed Tap an" }, new[] { "2", "Speed Tap aus" } }, v => { g.Tap = int.Parse(v); keep(); }), M.Ghost(M.Trash, "Entfernen", () => { cfg.Games = cfg.Games.Where(z => z != g).ToList(); keep(); })));
             }
-            if (cfg.Games.Count == 0) rules.Add(U.Row("Noch kein Spiel eingetragen", "Starte dein Spiel, komm mit Alt + Tab hierher zurück und klick unten darauf."));
-            var run = new WrapPanel(); string start = cfg.Profiles.Any(p => p.Id == "zocken") ? "zocken" : cfg.ActiveId;
-            foreach (var n in App.RunningPrograms().Where(n => !cfg.Games.Any(g => g.Process.Equals(n, StringComparison.OrdinalIgnoreCase))))
-            { string nn = n; run.Children.Add(U.Btn("+ " + n, () => { cfg.Games = cfg.Games.Concat(new[] { new GameRule { Process = nn, ProfileId = start } }).ToList(); app.Save(); Go("Spiele"); })); }
-            return U.Stack(U.Head("Spiele"), U.Sub("Speed Tap und ein eigenes Licht für jedes Spiel."), TapPanel(), U.Small("Deine Spiele"), Gap2(U.Hint("Ist das Spiel vorne, stellt HEX Licht und Speed Tap so ein. Danach ist alles wieder wie vorher.")), U.Panel(rules.ToArray()),
-                U.Small("Gerade offene Programme"), run, U.Wrap(U.Btn("Liste neu laden", () => Go("Spiele"))), Note("HEX schaut nur auf den Namen des Programms. Es greift nicht in Spiele ein."));
+            if (rows.Count > 0) s.Children.Add(U.Panel(rows.ToArray())); s.Children.Add(TapPanel()); return s;
         }
 
         // ---------- Tastentest ----------
@@ -493,8 +462,7 @@ namespace Cockpit
             var info = U.Txt("", 16, "Text", true); int total = Layout.Keys.Count(k => k.Scan != "");
             onTick = () => info.Text = tested.Count + " von " + total + " Tasten geprüft, " + strokes + " Anschläge" + (lastKeyName == "" ? "" : ", zuletzt: " + lastKeyName);
             onTick();
-            return U.Stack(U.Head("Tastentest"), U.Sub("Drück jede Taste einmal. Geprüfte Tasten bekommen oben einen Punkt. So siehst du sofort, ob eine klemmt oder doppelt auslöst."), info,
-                Space0(U.Btn("Von vorn", () => { tested.Clear(); strokes = 0; lastKeyName = ""; })), Note("Fn und das ROG-Logo melden sich nicht beim PC und lassen sich deshalb nicht prüfen. Gezählt wird nur, solange diese Seite offen ist. Gespeichert wird nichts."));
+            return U.Stack(Header("Geprüfte Tasten bekommen oben einen Punkt. So siehst du, ob eine klemmt oder doppelt auslöst. Fn und das ROG-Logo melden sich nicht beim PC. Gespeichert wird nichts.", M.Icon(M.Reload, "Von vorn", () => { tested.Clear(); strokes = 0; lastKeyName = ""; })), Lead("Drück jede Taste einmal."), info);
         }
         static FrameworkElement Gap(FrameworkElement e) { e.Margin = new Thickness(0, 0, 0, 14); return e; }
         static FrameworkElement Space0(FrameworkElement e) { e.Margin = new Thickness(0, 12, 0, 0); if (!(e is Border)) e.HorizontalAlignment = HorizontalAlignment.Left; return e; }
@@ -509,43 +477,38 @@ namespace Cockpit
             string file = app.WishFile; string old = File.Exists(file) ? File.ReadAllText(file) : "";
             var box = new TextBox { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 90, MaxWidth = 700, HorizontalAlignment = HorizontalAlignment.Left, Width = 700 };
             var list = U.Txt(old.Trim(), 14, "Text", false);
-            return U.Stack(U.Head("Wünsche"), U.Sub("Was soll HEX noch können? Schreib es hier auf. Sag Claude danach einfach „Schau in meine Wünsche“, dann wird es eingebaut."), box,
-                Space0(U.Wrap(U.Btn("Wunsch speichern", () =>
+            return U.Stack(Header("Sag Claude danach einfach „Schau in meine Wünsche“, dann wird es eingebaut."), Lead("Was soll HEX noch können?"), box,
+                Space0(U.Wrap(U.Btn("Speichern", () =>
                 {
                     if (box.Text.Trim() == "") return;
                     try { File.AppendAllText(file, "- (" + DateTime.Now.ToString("dd.MM.yyyy HH:mm") + ") " + box.Text.Trim() + Environment.NewLine); Go("Wünsche"); }
                     catch (IOException) { MessageBox.Show(this, "Konnte nicht speichern. Ist die Datei gerade woanders offen?", App.Name); }
-                }, true), U.Btn("Alles kopieren", () => { try { Clipboard.SetText(File.Exists(file) ? File.ReadAllText(file) : box.Text); } catch (Exception) { } }))),
-                U.Small("Gespeichert"), old.Trim() == "" ? (UIElement)U.Hint("Noch nichts.") : list);
+                }, true), M.Icon(M.Copy, "Alles kopieren", () => { try { Clipboard.SetText(File.Exists(file) ? File.ReadAllText(file) : box.Text); } catch (Exception) { } }))),
+                Space0(list));
         }
 
         // ---------- Einstellungen ----------
         StackPanel SettingsPage()
         {
-            var idle = new WrapPanel(); foreach (var m in new[] { 0, 5, 15, 30 }) { int mm = m; idle.Children.Add(U.Chip(m == 0 ? "Nie" : m + " Min", cfg.IdleMinutes == m, () => { cfg.IdleMinutes = mm; app.Save(); Go("Einstellungen"); })); }
-            Tight(idle);
-            string bat = en.Battery < 0 ? "Konnte nicht gelesen werden." : en.Battery + " %" + (en.Charging ? ", lädt gerade. Das lila Blinken vom Logo kommt sehr wahrscheinlich davon." : ".");
-            var logos = new WrapPanel { Margin = new Thickness(0, 0, 0, 16) };
+            string bat = en.Battery < 0 ? "Nicht lesbar" : en.Battery + " %" + (en.Charging ? ", lädt" : ""); var logos = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
             for (int i = 0; i < Logos.Ids.Length; i++)
             {
-                string id = Logos.Ids[i]; var pic = new Mask { Width = 72, Height = 72, Logo = id }; var label = U.Txt(Logos.Names[i], 13, "Text", cfg.Logo == id); label.HorizontalAlignment = HorizontalAlignment.Center; label.Margin = new Thickness(0, 6, 0, 0);
-                var b = U.Btn("", () => { app.SetLogo(id); LogoIcon(); Go("Einstellungen"); }); b.Content = U.Stack(pic, label); b.Padding = new Thickness(12, 10, 12, 9); b.BorderThickness = new Thickness(2); b.BorderBrush = cfg.Logo == id ? U.Brush("#A03BFF") : Brushes.Transparent; logos.Children.Add(b);
+                string id = Logos.Ids[i]; var b = U.Btn("", () => { app.SetLogo(id); LogoIcon(); Go("Einstellungen"); }); b.Content = new Mask { Width = 56, Height = 56, Logo = id }; b.Padding = new Thickness(9); b.BorderThickness = new Thickness(2); b.Background = cfg.Logo == id ? U.Res("Erhoben") : Brushes.Transparent; b.BorderBrush = cfg.Logo == id ? U.Brush("#A03BFF") : Brushes.Transparent; b.ToolTip = Logos.Names[i]; System.Windows.Automation.AutomationProperties.SetName(b, "Logo " + Logos.Names[i]); logos.Children.Add(b);
             }
-            return U.Stack(Gap(U.Head("Einstellungen")), U.Small("Logo"), Gap(U.Hint("Gilt für Fenster, Taskleiste, Uhr und Desktop.")), logos,
+            return U.Stack(Header(""), logos,
                 U.Panel(
-                U.Row("HEX steuert das Licht", "Aus: Die Tastatur zeigt ihr gespeichertes Licht.", U.Switch(cfg.LightOn, v => { cfg.LightOn = v; app.Save(); })),
                 U.Row("Mit Windows starten", "Startet still im Hintergrund, unten rechts neben der Uhr.", U.Switch(App.Autostart, v => { App.Autostart = v; })),
-                U.Row("Licht aus, wenn ich weg bin", "Geht beim nächsten Tastendruck wieder an.", idle),
-                U.Row("Fn + Pfeile steuern das Licht", "Hoch / runter: heller und dunkler. Links / rechts: Licht wechseln.", U.Switch(cfg.FnArrows, v => { cfg.FnArrows = v; app.Save(); })),
-                U.Row("Licht per Tasten wechseln", "Ctrl + Umschalt + Bild hoch / runter", U.Switch(cfg.Hotkeys, v => { cfg.Hotkeys = v; app.Save(); app.ApplyHotkeys(); }))),
-                U.Small("Licht in der Tastatur speichern"), Gap2(U.Hint("So leuchtet die Tastatur, wenn HEX nicht läuft: beim Hochfahren, vor dem Anmelden oder an einem anderen PC.")), StoreRow(),
+                U.Row("HEX steuert das Licht", "Aus: Die Tastatur zeigt ihr gespeichertes Licht.", U.Switch(cfg.LightOn, v => { cfg.LightOn = v; app.Save(); })),
+                U.Row("Licht aus, wenn ich weg bin", "Geht beim nächsten Tastendruck wieder an.", M.Choose(150, cfg.IdleMinutes.ToString(), new[] { 0, 5, 15, 30 }.Select(m => new[] { m.ToString(), m == 0 ? "Nie" : "Nach " + m + " Min" }), v => { cfg.IdleMinutes = int.Parse(v); app.Save(); Go("Einstellungen"); })),
+                StoreRow(),
+                U.Row("Licht mit Fn + Pfeilen", "Hoch und runter: heller und dunkler. Links und rechts: Licht wechseln.", U.Switch(cfg.FnArrows, v => { cfg.FnArrows = v; app.Save(); })),
+                U.Row("Licht mit Ctrl + Umschalt + Bild hoch / runter", "", U.Switch(cfg.Hotkeys, v => { cfg.Hotkeys = v; app.Save(); app.ApplyHotkeys(); }))),
                 U.Panel(
-                U.Row("Auch steuern, wenn SignalRGB die Tastatur nutzt", "Kann flackern. Besser die Tastatur in SignalRGB ausschalten.", U.Switch(cfg.IgnoreSignal, v => { cfg.IgnoreSignal = v; app.Save(); bannerState = "?"; })),
-                U.Row("Akku", bat, U.Btn("Neu lesen", () => { app.ReadBattery(() => { if (Page == "Einstellungen") Go("Einstellungen"); }); })),
+                U.Row("Trotz SignalRGB steuern", "Kann flackern. Besser die Tastatur in SignalRGB ausschalten.", M.Ghost("\uE8A7", "SignalRGB öffnen", app.OpenSignal), U.Switch(cfg.IgnoreSignal, v => { cfg.IgnoreSignal = v; app.Save(); bannerState = "?"; })),
+                U.Row("Akku", "!" + bat, M.Ghost(M.Reload, "Neu lesen", () => { app.ReadBattery(() => { if (Page == "Einstellungen") Go("Einstellungen"); }); })),
                 FirmwareRow(),
-                U.Row("SignalRGB", "Für die Farben deiner anderen Geräte.", U.Btn("Öffnen", app.OpenSignal)),
-                U.Row("Fertige Lichter zurückholen", "Fügt gelöschte Standard-Lichter wieder hinzu. Deine eigenen bleiben.", U.Btn("Zurückholen", () => { var miss = Config.Defaults().Where(d => !cfg.Profiles.Any(p => p.Id == d.Id)); cfg.Profiles = cfg.Profiles.Concat(miss).ToList(); cfg.SetId = ""; app.Save(); app.BuildTray(); Go("Licht"); })),
-                U.Row("HEX ganz beenden", "Schließen mit X lässt es im Hintergrund weiterlaufen.", U.Btn("Beenden", app.Quit))));
+                U.Row("Fertige Lichter zurückholen", "Fügt gelöschte Standard-Lichter wieder hinzu. Deine eigenen bleiben.", M.Icon("\uE777", "Zurückholen", () => { var miss = Config.Defaults().Where(d => !cfg.Profiles.Any(p => p.Id == d.Id)); cfg.Profiles = cfg.Profiles.Concat(miss).ToList(); cfg.SetId = ""; app.Save(); app.BuildTray(); Go("Licht"); })),
+                U.Row("HEX ganz beenden", "Schließen mit X lässt es im Hintergrund weiterlaufen.", M.Icon("\uE7E8", "Beenden", app.Quit))));
         }
     }
 }

@@ -64,7 +64,7 @@ namespace Cockpit
             }
             if (cap != null) cap.Dispose();
         }
-        public static string Nice(string n) { return n.Length == 0 ? n : n == "opera" ? "Opera" : n == "msedge" ? "Edge" : char.ToUpper(n[0]) + n.Substring(1); }
+        public static string Nice(string n) { return n.Length == 0 ? n : n == "opera" ? "Opera" : n == "msedge" ? "Edge" : n.Equals("cs2", StringComparison.OrdinalIgnoreCase) ? "Counter-Strike 2" : n == "RustClient" ? "Rust" : n.StartsWith("FortniteClient") ? "Fortnite" : char.ToUpper(n[0]) + n.Substring(1); }
 
         // Alle Programme, die gerade ein Tonfeld in Windows haben, auf allen Ausgaengen
         public static List<SoundApp> Apps()

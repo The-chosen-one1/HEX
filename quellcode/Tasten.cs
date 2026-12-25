@@ -51,7 +51,7 @@ namespace Cockpit
             if (key == "Fn" || key == "Logo") return "Diese Taste meldet sich nicht beim PC. Nimm eine andere.";
             if (IsMod(key)) return "Diese Taste geht nur zusammen mit einer anderen. Klick zuerst eine normale Taste an.";
             if (key == "NEnter" || key == "Num" || key == "Caps" || key == "Esc") return "Diese Taste lässt sich nicht belegen. Nimm eine andere.";
-            bool pad = key.Length == 2 && key[0] == 'N'; if ((mods & ~4) == 0 && !Solo.Contains(key) && !pad) return "Die brauchst du zum Schreiben. Nimm unten noch Ctrl, Alt oder Win dazu.";
+            bool pad = key.Length == 2 && key[0] == 'N'; if ((mods & ~4) == 0 && !Solo.Contains(key) && !pad) return "Die brauchst du zum Schreiben. Nimm eine Zusatztaste dazu, zum Beispiel Ctrl.";
             if ((mods & 3) == 3 && OnAltGr.Contains(" " + key + " ")) return "Ctrl + Alt ist dasselbe wie Alt Gr. Damit würde dir ein Zeichen wie @ oder € fehlen.";
             if (mods == 1 && (key == "Tab" || key == "F4")) return "Diese Kombi braucht Windows selbst."; return null;
         }

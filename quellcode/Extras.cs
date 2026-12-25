@@ -158,7 +158,7 @@ namespace Cockpit
         // Wunsch pro Spiel: 0 so lassen, 1 an, 2 aus. Danach kommt der Stand von vorher zurueck.
         public void TapGame(string program, GameRule g)
         {
-            int want = Cfg.TapSafe && program.Equals("cs2", StringComparison.OrdinalIgnoreCase) ? 2 : g == null ? 0 : g.Tap; if (want == tapWant) return; tapWant = want;
+            int want = g == null ? 0 : g.Tap; if (want == tapWant) return; tapWant = want;
             if (want == 0)
             {
                 if (Cfg.TapBack < 0) return; bool was = Cfg.TapBack == 1; Cfg.TapBack = -1; if (saveTimer != null) SaveSoon(); if ((Cfg.Tap == 1) != was) WriteTap(was); return;

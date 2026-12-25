@@ -293,7 +293,7 @@ namespace Cockpit
         public void SyncWheel() { if (sink == null) return; Catch.Buttons = Cfg.WheelFn == "spotify"; Catch.Set(sure && Cfg.WheelMode == 3 && WheelOwn && !WheelPaused); }
         void WheelTurn(bool up)
         {
-            if (!WheelOwn || WheelPaused) return; if (Did != null) { Did("rad " + Cfg.WheelFn + (up ? " hoch" : " runter")); return; }
+            if (!WheelOwn || WheelPaused) return; pressDown = false; if (Did != null) { Did("rad " + Cfg.WheelFn + (up ? " hoch" : " runter")); return; }
             switch (Cfg.WheelFn)
             {
                 case "zoom": Send.Wheel(up ? 120 : -120, true, false); break; case "seite": Send.Wheel(up ? 120 : -120, false, true); break;

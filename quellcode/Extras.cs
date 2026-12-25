@@ -10,47 +10,68 @@ using System.Threading;
 namespace Cockpit
 {
     // Bedient nur Spotify. Vor und zurueck geht an das Spotify-Fenster selbst, damit kein Browser dazwischenfunkt.
-    // Der Lautstaerke-Regler in der Spotify-App selbst, ueber die Bedienungshilfen von Windows. Geht im Hintergrund, Spotify kommt nicht nach vorne.
+    // Der Lautstaerke-Balken in der Spotify-App. Lesen geht ueber die Bedienungshilfen von Windows. Setzen darueber holt Spotify aber nach vorne (gemessen),
+    // deshalb bekommt nur das Spotify-Fenster einen Klick auf den Balken zugeschickt. Mauszeiger und vorderes Fenster bleiben, wie sie sind.
     [ComImport, Guid("30cbe57d-d9d0-452a-ab13-7ac5ac4825ee"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IUia
     {
-        void a1(); void a2(); void a3(); [PreserveSig] int FromHandle(IntPtr h, out IUiaItem e); void a5(); void a6(); void a7(); void a8(); void a9(); void a10(); void a11(); void a12(); void a13(); void a14(); void a15(); void a16(); void a17(); void a18(); void a19(); void a20();
+        void a1(); void a2(); void a3(); [PreserveSig] int FromHandle(IntPtr h, out IUiaItem e); void a5(); void a6(); void a7(); void a8(); void a9(); void a10(); void a11(); void a12(); void a13(); [PreserveSig] int Raw(out IUiaWalker w); void a15(); void a16(); void a17(); void a18(); void a19(); void a20();
         [PreserveSig] int Property(int id, [MarshalAs(UnmanagedType.Struct)] object value, [MarshalAs(UnmanagedType.IUnknown)] out object cond);
     }
+    [StructLayout(LayoutKind.Sequential)] public struct Box { public int L, T, R, B; }
     [ComImport, Guid("d22108aa-8ac5-49a5-837b-37bbb3d7591e"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IUiaItem
     {
         void b1(); void b2(); void b3(); [PreserveSig] int FindAll(int scope, [MarshalAs(UnmanagedType.IUnknown)] object cond, out IUiaList l); void b5(); void b6(); void b7(); void b8(); void b9(); void b10(); void b11(); void b12(); void b13();
         [PreserveSig] int Pattern(int id, [MarshalAs(UnmanagedType.IUnknown)] out object p);
+        void b15(); void b16(); void b17(); void b18(); void b19(); void b20(); void b21(); void b22(); void b23(); void b24(); void b25(); void b26(); void b27(); void b28(); void b29(); void b30(); void b31(); void b32(); void b33(); void b34(); void b35(); void b36(); void b37(); void b38(); void b39(); void b40();
+        [PreserveSig] int Bounds(out Box b);
     }
+    [ComImport, Guid("4042c624-389c-4afc-a630-9df854a541fc"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IUiaWalker { [PreserveSig] int Parent(IUiaItem e, out IUiaItem p); }
     [ComImport, Guid("14314595-b4bc-4055-95f2-58f2e42c9855"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IUiaList { [PreserveSig] int Count(out int n); [PreserveSig] int At(int i, out IUiaItem e); }
     [ComImport, Guid("59213f4f-7346-49e5-b120-80555987a148"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IUiaRange { [PreserveSig] int Set(double v); [PreserveSig] int Value(out double v); [PreserveSig] int ReadOnly(out int b); [PreserveSig] int Max(out double v); [PreserveSig] int Min(out double v); }
+    interface IUiaRange { void Set(double v); [PreserveSig] int Value(out double v); void c3(); [PreserveSig] int Max(out double v); [PreserveSig] int Min(out double v); }
 
     public static class SpotifyKnob
     {
         [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
-        static IUiaRange knob; static IntPtr of; static readonly object gate = new object();
-        // Der einzige Regler von 0 bis 1 ist die Lautstaerke, egal in welcher Sprache Spotify laeuft
-        static IUiaRange Find(IntPtr h, int patience)
+        [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+        [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+        [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Box b);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
+        [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, int m, IntPtr w, IntPtr l);
+        public static Action<int, int> Click;     // nur fuer den Selbsttest: Bildschirmpunkt statt Klick
+        static IUiaRange knob; static IUiaItem bar; static IntPtr of; static double mine = -1; static readonly object gate = new object();
+
+        // Der einzige Regler von 0 bis 1 ist die Lautstaerke, egal in welcher Sprache Spotify laeuft. Er selbst ist unsichtbar, der Balken liegt ein paar Ebenen darueber.
+        static bool Find(IntPtr h, int patience)
         {
-            var u = (IUia)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("ff48dba4-60ef-4201-aa87-54103eef594e"))); object c; if (u.Property(30003, 50015, out c) != 0) return null; var clock = Stopwatch.StartNew();
+            knob = null; bar = null; mine = -1; of = h; var u = (IUia)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("ff48dba4-60ef-4201-aa87-54103eef594e"))); object c; IUiaWalker walk; if (u.Property(30003, 50015, out c) != 0 || u.Raw(out walk) != 0) return false; var clock = Stopwatch.StartNew();
             do
             {
                 IUiaItem root, e; IUiaList l; int n; if (u.FromHandle(h, out root) == 0 && root != null && root.FindAll(4, c, out l) == 0 && l != null && l.Count(out n) == 0)
-                    for (int i = 0; i < n; i++) { object p; double lo, hi; if (l.At(i, out e) != 0 || e.Pattern(10003, out p) != 0) continue; var r = p as IUiaRange; if (r != null && r.Min(out lo) == 0 && r.Max(out hi) == 0 && lo == 0 && hi == 1) return r; }
+                    for (int i = 0; i < n; i++)
+                    {
+                        object p; double lo, hi; if (l.At(i, out e) != 0 || e.Pattern(10003, out p) != 0) continue; var r = p as IUiaRange; if (r == null || r.Min(out lo) != 0 || r.Max(out hi) != 0 || lo != 0 || hi != 1) continue;
+                        for (int up = 0; up < 5; up++) { IUiaItem q; if (walk.Parent(e, out q) != 0 || q == null) break; e = q; Box b; if (e.Bounds(out b) == 0 && b.R - b.L >= 50 && b.B - b.T >= 4 && b.B - b.T <= 40) { knob = r; bar = e; return true; } }
+                    }
                 Thread.Sleep(120);     // beim ersten Mal baut Spotify seine Liste erst auf
-            } while (clock.ElapsedMilliseconds < patience); return null;
+            } while (clock.ElapsedMilliseconds < patience); return false;
         }
-        // Aendert den Regler um add und liefert den neuen Stand. -1 = kein Regler erreichbar
+        // Aendert den Balken um add und liefert den neuen Stand. -1 = nicht erreichbar, etwa weil Spotify minimiert ist
         public static double Turn(IntPtr h, double add, int patience = 1500)
         {
             lock (gate)
             {
-                if (!IsWindow(h)) { knob = null; return -1; } double v = 0; if (knob == null || of != h || knob.Value(out v) != 0) { knob = Find(h, patience); of = h; if (knob == null || knob.Value(out v) != 0) { knob = null; return -1; } }
-                if (add == 0) return v; double to = Math.Max(0, Math.Min(1, Math.Round((v + add) * 100) / 100)); if (knob.Set(to) != 0) { knob = Find(h, patience); if (knob == null || knob.Set(to) != 0) { knob = null; return -1; } }
-                Thread.Sleep(30); return knob.Value(out v) == 0 ? v : to;     // Spotify rundet selbst auf ganze Zehner
+                if (!IsWindow(h) || !IsWindowVisible(h) || IsIconic(h)) { mine = -1; return -1; } double v = 0; Box b = new Box(), w;
+                if (knob == null || of != h || knob.Value(out v) != 0 || bar.Bounds(out b) != 0) if (!Find(h, patience) || knob.Value(out v) != 0 || bar.Bounds(out b) != 0) { knob = null; return -1; }
+                // Spotify meldet nur ganze Zehner. Den genauen Stand merkt sich HEX, solange er dazu passt.
+                if (mine >= 0 && Math.Abs(v - mine) <= 0.06) v = mine; if (add == 0) return v; double to = Math.Max(0, Math.Min(1, Math.Round((v + add) * 100) / 100));
+                var kid = FindWindowEx(h, IntPtr.Zero, "Chrome_RenderWidgetHostHWND", null); if (kid == IntPtr.Zero) kid = h; GetWindowRect(kid, out w); int x = Math.Min(b.R - 1, (int)Math.Round(b.L + (b.R - b.L) * to)), y = (b.T + b.B) / 2;
+                if (x <= w.L || x >= w.R || y <= w.T || y >= w.B) { knob = null; return -1; }
+                if (Click != null) Click(x, y); else { var at = new IntPtr((y - w.T) << 16 | (x - w.L) & 0xffff); PostMessage(kid, 0x0200, IntPtr.Zero, at); PostMessage(kid, 0x0201, new IntPtr(1), at); PostMessage(kid, 0x0202, IntPtr.Zero, at); PostMessage(kid, 0x02A3, IntPtr.Zero, IntPtr.Zero); }
+                for (int i = 0; i < 25; i++) { Thread.Sleep(20); if (knob.Value(out v) == 0 && Math.Abs(v - to) <= 0.06) { mine = to; return to; } } knob = null; return -1;     // kam nicht an
             }
         }
     }
@@ -163,8 +184,8 @@ namespace Cockpit
                 ThreadPool.QueueUserWorkItem(o =>
                 {
                     // Erst der Regler in der App. Ist er nicht erreichbar, etwa weil Spotify nur neben der Uhr sitzt, hilft Windows aus.
-                    double v = -1; bool inApp = false; try { int s; while ((s = Interlocked.Exchange(ref spotSteps, 0)) != 0) { v = SpotifyKnob.Turn(Spotify.Window(), s * 0.1); inApp = v >= 0; if (!inApp) v = MusicListener.Volume("Spotify", s * 0.05f); } } catch (Exception ex) { Log.Write("Spotify: " + ex.Message); } finally { spotBusy = 0; }
-                    int pc = (int)Math.Round(v * 100); Back(() => Osd.Say(v < 0 ? "Spotify ist nicht offen" : (inApp ? "Spotify " : "Spotify in Windows ") + pc + " %", "#1ED760", v < 0 ? -1 : pc));
+                    double v = -1; bool inApp = false; try { int s; while ((s = Interlocked.Exchange(ref spotSteps, 0)) != 0) { v = SpotifyKnob.Turn(Spotify.Window(), s * 0.05); inApp = v >= 0; if (!inApp) { v = MusicListener.Volume("Spotify", s * 0.05f); if (v >= 0) spotMixer = v < 0.995; } else if (spotMixer) { spotMixer = false; MusicListener.Volume("Spotify", 1); } } } catch (Exception ex) { Log.Write("Spotify: " + ex.Message); } finally { spotBusy = 0; }
+                    int pc = (int)Math.Round(v * 100); Back(() => Osd.Say(v < 0 ? "Spotify ist nicht offen" : (inApp ? "Spotify " : "Spotify minimiert ") + pc + " %", "#1ED760", v < 0 ? -1 : pc));
                 }); return;
             }
             ThreadPool.QueueUserWorkItem(o =>
@@ -177,6 +198,7 @@ namespace Cockpit
                 catch (Exception ex) { Log.Write("Spotify: " + ex.Message); }
             });
         }
+        bool spotMixer;     // HEX hat Spotify in Windows leiser gemacht. Sobald der Balken wieder erreichbar ist, geht das zurueck auf voll
         // Einmal tippen: weiter. Zweimal: zurueck. Halten: Spotify nach vorne.
         bool pressDown, pressHeld, tapWait; int pressNo, tapNo; long pressAt = -100000;
         public void WheelPress(bool isDown)

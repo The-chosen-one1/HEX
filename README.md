@@ -14,6 +14,9 @@ Eine kleine Windows-App für die ASUS ROG Strix Scope II 96 (deutsches Layout, p
 - Farben aus SignalRGB übernehmen und eigene Anzeigen darüberlegen
 - Anzeigen für Caps, Num, Windows-Sperre, stummes Mikro und Lautstärke
 - Profile zum Durchschalten, Fn + Pfeile und Rad für Helligkeit
+- Eigene Tasten: Aktionen, andere Tasten, Text, Programme öffnen und aufgenommene Makros, im Spiel auf Wunsch aus
+- Eigene Funktion für das Rad, zum Beispiel Zoom oder Tabs wechseln
+- Speed Tap (Fn + Caps) mit Anzeige auf A und D und Warnung bei CS2
 - Acht Logos zur Auswahl
 - Läuft still neben der Uhr und braucht dort rund 8 MB Arbeitsspeicher
 

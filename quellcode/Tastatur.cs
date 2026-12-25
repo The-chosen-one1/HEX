@@ -330,6 +330,16 @@ namespace Cockpit
         [DllImport("user32.dll")] public static extern short GetKeyState(int vk);
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] public static extern int GetWindowThreadProcessId(IntPtr h, out int pid);
+        [StructLayout(LayoutKind.Sequential)] public struct Box { public int L, T, R, B; }
+        [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Box b);
+        [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
+        [DllImport("user32.dll")] public static extern bool LockWorkStation();
+        // Fuellt das Fenster vorne den ganzen Bildschirm, ohne Titelleiste?
+        public static bool FrontIsFull()
+        {
+            IntPtr h = GetForegroundWindow(); Box b; if (h == IntPtr.Zero || h == GetShellWindow() || !GetWindowRect(h, out b) || (GetWindowLong(h, -16) & 0x00C00000) == 0x00C00000) return false;
+            var s = System.Windows.Forms.Screen.FromHandle(h).Bounds; return b.L <= s.Left && b.T <= s.Top && b.R >= s.Right && b.B >= s.Bottom;
+        }
         [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
         [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr h, int i, int v);
         [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, int flags, IntPtr extra);

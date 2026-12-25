@@ -14,7 +14,7 @@ using Microsoft.Win32;
 
 namespace Cockpit
 {
-    public class MainWindow : Window
+    public partial class MainWindow : Window
     {
         readonly App app; readonly Engine en; readonly Config cfg; readonly AudioWatcher audio;
         public readonly KeyboardView View = new KeyboardView();
@@ -28,8 +28,8 @@ namespace Cockpit
         readonly DispatcherTimer timer = new DispatcherTimer(DispatcherPriority.Render);
         Action onTick; string bannerState = ""; int tick;
         public string Page = "Licht";
-        public static readonly string[] Pages = { "Licht", "Profile", "Malen", "Anzeigen", "Mikro & Ton", "Kombis", "Spiele", "Tastentest", "Wünsche", "Einstellungen" };
-        static readonly string[] Glyphs = { "\uE706", "\uE8FD", "\uE790", "\uEA80", "\uE767", "\uE765", "\uE7FC", "\uE73E", "\uE734", "\uE713" };
+        public static readonly string[] Pages = { "Licht", "Profile", "Malen", "Anzeigen", "Tasten", "Rad", "Mikro & Ton", "Kombis", "Spiele", "Tastentest", "Wünsche", "Einstellungen" };
+        static readonly string[] Glyphs = { "\uE706", "\uE8FD", "\uE790", "\uEA80", "\uE945", "\uE7AD", "\uE767", "\uE765", "\uE7FC", "\uE73E", "\uE734", "\uE713" };
         string brush = "#9000FF"; bool erase;
         readonly HashSet<int> tested = new HashSet<int>(); readonly HashSet<int> down = new HashSet<int>(); int strokes; string lastKeyName = "";
         public bool ReallyClose;
@@ -61,16 +61,16 @@ namespace Cockpit
             right.Children.Add(host); root.Children.Add(right);
             Content = root;
 
-            View.Painted += k => PaintKeys(new[] { Layout.Keys[k].Id }); View.PaintDone += () => { app.Save(); Go("Malen"); };
+            View.Painted += k => { if (Page == "Tasten") PickKey(k); else PaintKeys(new[] { Layout.Keys[k].Id }); }; View.PaintDone += () => { if (Page == "Tasten") { Go("Tasten"); return; } app.Save(); Go("Malen"); };
             View.Pressed = down.Contains; View.CapsOn = () => en.Caps; View.MuteOn = () => audio.HasMic && audio.MicMuted;
             timer.Interval = TimeSpan.FromMilliseconds(40); timer.Tick += (o, e) => Tick();
             IsVisibleChanged += (o, e) => { if (IsVisible) timer.Start(); else timer.Stop(); };
             SourceInitialized += (o, e) => { int on = 1; var h = new WindowInteropHelper(this).Handle; Native.DwmSetWindowAttribute(h, 20, ref on, 4);
                 int bg = 0x1A1818, line = 0x322E2E; Native.DwmSetWindowAttribute(h, 35, ref bg, 4); Native.DwmSetWindowAttribute(h, 34, ref line, 4); };   // Titelleiste in derselben Farbe
-            Closing += (o, e) => { if (!ReallyClose) { e.Cancel = true; Hide(); app.ToBackground(); } };
+            Closing += (o, e) => { StopGrab(); if (!ReallyClose) { e.Cancel = true; Hide(); app.ToBackground(); } };
             StateChanged += (o, e) => { if (WindowState == WindowState.Minimized) timer.Stop(); else timer.Start(); };
             // Im Tastentest sollen Leertaste, Enter und Tab nichts anklicken
-            PreviewKeyDown += (o, e) => { if (Page == "Tastentest" && e.SystemKey != System.Windows.Input.Key.F4) e.Handled = true; };
+            PreviewKeyDown += (o, e) => { if ((Page == "Tastentest" || app.Recording != null) && e.SystemKey != System.Windows.Input.Key.F4) e.Handled = true; };
             app.KeySeen = KeyEvent; app.KeysLost = down.Clear; app.InFront = () => IsActive; app.Refresh = () => { if (Page == "Licht" || Page == "Malen") Go(Page); };
             app.ShowWindow = () => { Show(); if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; Activate(); };
             Go("Licht");
@@ -125,13 +125,14 @@ namespace Cockpit
         {
             foreach (var x in scrolls) offsets[x.Key] = x.Value.VerticalOffset; scrolls.Clear(); minis.Clear();
             bool fresh = page != Page || host.Content == null; if (fresh) offsets.Clear();
-            Page = page; onTick = null; View.CanPaint = page == "Malen"; View.Tested = page == "Tastentest" ? tested : null;
+            if (page != Page) { StopGrab(); draft = page == "Tasten" ? draft : null; if (later != null) later.Stop(); }
+            Page = page; onTick = null; View.CanPaint = page == "Malen" || page == "Tasten" && draft != null; View.Tested = page == "Tastentest" ? tested : page == "Tasten" && draft != null && draft.Key != "" ? new HashSet<int> { Layout.ById[draft.Key] } : null;
             nav.Children.Clear();
             for (int i = 0; i < Pages.Length; i++)
             {
                 string pp = Pages[i]; bool on = pp == page;
                 var ic = U.Icon(Glyphs[i], 17, on ? "Akzent" : "Leise"); ic.Width = 30; var tx = U.Txt(pp, 15, on ? "Text" : "Leise", on); tx.VerticalAlignment = VerticalAlignment.Center; var row = new StackPanel { Orientation = Orientation.Horizontal }; row.Children.Add(ic); row.Children.Add(tx);
-                var b = U.Btn("", () => Go(pp)); b.Content = row; b.HorizontalContentAlignment = HorizontalAlignment.Left; b.Margin = new Thickness(0, i == 7 ? 16 : 0, 0, 2); b.Padding = new Thickness(13, 9, 12, 9);
+                var b = U.Btn("", () => Go(pp)); b.Content = row; b.HorizontalContentAlignment = HorizontalAlignment.Left; b.Margin = new Thickness(0, i == 9 ? 16 : 0, 0, 2); b.Padding = new Thickness(13, 9, 12, 9);
                 System.Windows.Automation.AutomationProperties.SetName(b, pp); b.Background = on ? U.Res("Gewaehlt") : Brushes.Transparent; nav.Children.Add(b);
             }
             FrameworkElement body;
@@ -140,6 +141,8 @@ namespace Cockpit
                 case "Malen": body = PaintPage(); break;
                 case "Profile": body = SetPage(); break;
                 case "Anzeigen": body = StatusPage(); break;
+                case "Tasten": body = KeysPage(); break;
+                case "Rad": body = WheelPage(); break;
                 case "Mikro & Ton": body = AudioPage(); break;
                 case "Kombis": body = ComboPage(); break;
                 case "Spiele": body = GamesPage(); break;
@@ -419,12 +422,12 @@ namespace Cockpit
         public static readonly string[][] Combos = {
             // Bereich, Tasten, Was passiert, Tasten-Ids
             new[]{"Licht","Fn + Pfeil hoch / runter","Ganze Tastatur heller oder dunkler","Fn Up Down"}, new[]{"Licht","Fn + Pfeil links / rechts","Voriges oder nächstes Licht aus deinem Profil","Fn Left Right"},
-            new[]{"Licht","Rad","Im Helligkeits-Modus: heller oder dunkler",""}, new[]{"Licht","Knopf am Rad","Rad umschalten: Lautstärke, Musik, Helligkeit, eigener",""},
+            new[]{"Licht","Rad","Im Helligkeits-Modus: heller oder dunkler",""}, new[]{"Licht","Knopf am Rad","Rad umschalten: Lautstärke, Musik, Helligkeit, eigene Funktion",""},
             new[]{"Musik und Ton","Fn + F6","Play / Pause","Fn F6"}, new[]{"Musik und Ton","Fn + F7","Voriges Lied","Fn F7"}, new[]{"Musik und Ton","Fn + F8","Nächstes Lied","Fn F8"},
             new[]{"Musik und Ton","Fn + F9","Ton stumm","Fn F9"}, new[]{"Musik und Ton","Fn + F10","Leiser","Fn F10"}, new[]{"Musik und Ton","Fn + F11","Lauter","Fn F11"},
             new[]{"Zocken und Aufnehmen","Fn + F1","Xbox Game Bar öffnen","Fn F1"}, new[]{"Zocken und Aufnehmen","Fn + F2","Foto vom Spiel","Fn F2"}, new[]{"Zocken und Aufnehmen","Fn + F3","Letzte 30 Sekunden speichern","Fn F3"},
             new[]{"Zocken und Aufnehmen","Fn + F4","Aufnahme starten oder stoppen","Fn F4"}, new[]{"Zocken und Aufnehmen","Fn + F5","Mikro stumm oder an","Fn F5"}, new[]{"Zocken und Aufnehmen","Fn + F12","Tarnmodus: versteckt Fenster und schaltet stumm","Fn F12"},
-            new[]{"Zocken und Aufnehmen","Fn + Windows","Windows-Taste sperren, damit du nicht aus dem Spiel fliegst","Fn Win"},
+            new[]{"Zocken und Aufnehmen","Fn + Caps","Speed Tap an oder aus: Bei A und D zählt nur die neuere Taste","Fn Caps"}, new[]{"Zocken und Aufnehmen","Fn + Windows","Windows-Taste sperren, damit du nicht aus dem Spiel fliegst","Fn Win"},
             new[]{"Tastatur","Fn + Einfg","Rollen (ScrLk), brauchst du fast nie","Fn Ins"}, new[]{"Tastatur","Fn + Entf","Pause-Taste, brauchst du fast nie","Fn Del"},
             new[]{"Tastatur","Fn + Bild hoch","Pos1: an den Anfang springen","Fn PgUp"}, new[]{"Tastatur","Fn + Bild runter","Ende: ans Ende springen","Fn PgDn"}, new[]{"Tastatur","Fn + P","Druck: Bildschirmfoto","Fn P"},
             new[]{"Tastatur","Fn + ´","F-Reihe umschalten: Sonderfunktionen dann ohne Fn","Fn ´"}, new[]{"Tastatur","Fn + linke Alt","Makro aufnehmen, nochmal drücken zum Beenden","Fn LAlt"},
@@ -478,7 +481,7 @@ namespace Cockpit
             var run = new WrapPanel(); string start = cfg.Profiles.Any(p => p.Id == "zocken") ? "zocken" : cfg.ActiveId;
             foreach (var n in App.RunningPrograms().Where(n => !cfg.Games.Any(g => g.Process.Equals(n, StringComparison.OrdinalIgnoreCase))))
             { string nn = n; run.Children.Add(U.Btn("+ " + n, () => { cfg.Games = cfg.Games.Concat(new[] { new GameRule { Process = nn, ProfileId = start } }).ToList(); app.Save(); Go("Spiele"); })); }
-            return U.Stack(U.Head("Spiele"), U.Sub("Sobald ein Spiel im Vordergrund ist, wechselt die Tastatur von selbst auf dein Wunschlicht und danach wieder zurück."), U.Panel(rules.ToArray()),
+            return U.Stack(U.Head("Spiele"), U.Sub("Licht pro Spiel und Speed Tap für schnellere Richtungswechsel."), TapPanel(), U.Small("Licht pro Spiel"), Gap2(U.Hint("Sobald ein Spiel im Vordergrund ist, wechselt die Tastatur von selbst auf dein Wunschlicht und danach wieder zurück.")), U.Panel(rules.ToArray()),
                 U.Small("Gerade offene Programme"), run, U.Wrap(U.Btn("Liste neu laden", () => Go("Spiele"))), Note("HEX schaut nur auf den Namen des Programms. Es greift nicht in Spiele ein."));
         }
 
@@ -532,7 +535,6 @@ namespace Cockpit
                 U.Row("Mit Windows starten", "Startet still im Hintergrund, unten rechts neben der Uhr.", U.Switch(App.Autostart, v => { App.Autostart = v; })),
                 U.Row("Licht aus, wenn ich weg bin", "Geht beim nächsten Tastendruck wieder an.", idle),
                 U.Row("Fn + Pfeile steuern das Licht", "Hoch / runter: heller und dunkler. Links / rechts: Licht wechseln.", U.Switch(cfg.FnArrows, v => { cfg.FnArrows = v; app.Save(); })),
-                U.Row("Rad steuert die Helligkeit", "Nur im Helligkeits-Modus. Umschalten mit dem Knopf neben dem Rad.", U.Btn("Richtung tauschen", () => { cfg.WheelUp = cfg.WheelUp == 4 ? 1 : 4; app.Save(); }), U.Switch(cfg.WheelLight, v => { cfg.WheelLight = v; app.Save(); })),
                 U.Row("Licht per Tasten wechseln", "Ctrl + Umschalt + Bild hoch / runter", U.Switch(cfg.Hotkeys, v => { cfg.Hotkeys = v; app.Save(); app.ApplyHotkeys(); }))),
                 U.Panel(
                 U.Row("Auch steuern, wenn SignalRGB die Tastatur nutzt", "Kann flackern. Besser die Tastatur in SignalRGB ausschalten.", U.Switch(cfg.IgnoreSignal, v => { cfg.IgnoreSignal = v; app.Save(); bannerState = "?"; })),

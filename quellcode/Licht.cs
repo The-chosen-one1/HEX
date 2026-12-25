@@ -46,6 +46,9 @@ namespace Cockpit
     {
         public List<LightSet> Sets { get; set; } public string SetId { get; set; } public string Logo { get; set; }     // SetId leer = alle Lichter
         public bool WheelLight { get; set; } public int WheelMode { get; set; } public int WheelUp { get; set; }     // Modus: 0 Lautstaerke, 1 Musik, 2 Helligkeit, 3 Scrollen, -1 unbekannt. Up: 4 = Richtung getauscht
+        public List<KeyRule> Rules { get; set; } public bool KeysPause { get; set; }     // eigene Tasten, im Spiel aus
+        public string WheelFn { get; set; } public string WheelA { get; set; } public string WheelB { get; set; }     // eigene Rad-Funktion, A hoch, B runter
+        public int Tap { get; set; } public bool TapOn { get; set; } public string TapColor { get; set; }     // Speed Tap: -1 unbekannt, 0 aus, 1 an
         public List<Profile> Profiles { get; set; }
         public string ActiveId { get; set; }
         public bool LightOn { get; set; }
@@ -78,7 +81,7 @@ namespace Cockpit
             Profiles = new List<Profile>(); LightOn = true;
             CapsOn = true; CapsColor = "#FFFFFF"; NumColor = "#00E5FF"; WinLockOn = true; WinLockColor = "#FF2020";
             MicOn = true; MicColor = "#FFFFFF"; MicStyle = "F5"; SoundOn = true; SoundColor = "#FF2020";
-            VolumeBar = true; VolumeColor = "#FFFFFF"; Overlay = true; MicKeyOn = true; Light = 100; FnArrows = true; WheelLight = true; WheelMode = -1; Sets = new List<LightSet>(); SetId = ""; Logo = "maske"; MusicSource = "auto";
+            VolumeBar = true; VolumeColor = "#FFFFFF"; Overlay = true; MicKeyOn = true; Light = 100; FnArrows = true; WheelLight = true; WheelMode = -1; Sets = new List<LightSet>(); SetId = ""; Logo = "maske"; MusicSource = "auto"; Rules = new List<KeyRule>(); KeysPause = true; WheelFn = "scroll"; WheelA = ""; WheelB = ""; Tap = -1; TapOn = true; TapColor = "#FFFFFF";
             MicIds = new List<string>(); MicCombo = new List<string>(); Games = new List<GameRule>(); Own = new List<OwnCombo>();
         }
 
@@ -153,6 +156,7 @@ namespace Cockpit
             if (c.Stand < 6) { foreach (var p in c.Profiles) if (p.Id == "musik2" && p.MusicStyle == "Show") p.MusicStyle = "Live"; c.Stand = 6; }
             if (c.Sets == null) c.Sets = new List<LightSet>(); foreach (var s in c.Sets) if (s.Items == null) s.Items = new List<string>();
             if (c.Stand < 7) { bool known = c.Profiles.Any(p => p.Id == "langsam"); c.Sets.Add(new LightSet { Id = "main", Name = "Main", Items = new List<string> { "musik", "signal", "langsam" }.Where(i => c.Profiles.Any(p => p.Id == i)).ToList() }); if (old && known) c.SetId = "main"; c.Stand = 7; }
+            if (c.Rules == null) c.Rules = new List<KeyRule>(); c.Rules.RemoveAll(x => x == null || !Layout.ById.ContainsKey(x.Key ?? ""));
             if (c.MicCombo == null || c.MicCombo.Count == 0) c.MicCombo = new List<string> { "E05B", "38", "32" };   // Win + Alt + M
             foreach (var p in c.Profiles) { if (p.Paint == null) p.Paint = new Dictionary<string, string>(); if (p.Colors == null || p.Colors.Count == 0) p.Colors = new List<string> { "#9000FF" }; }
             return c;
@@ -243,11 +247,12 @@ namespace Cockpit
         public volatile bool Sending; double resendUntil, lightNow = -1; readonly AutoResetEvent wake = new AutoResetEvent(false);
         // Sofort reagieren und das Bild kurz immer wieder schicken, falls die Tastatur selbst etwas umschaltet
         public void Nudge() { resendUntil = Now + 0.4; wake.Set(); }
+        double tapShow = -1; public void TapChanged() { tapShow = Now + 2; Nudge(); }     // kurz A und D zeigen: an in Wunschfarbe, aus in Rot
         public volatile string AutoProfileId;            // von der Spiele-Erkennung
         public volatile int Battery = -1; public volatile bool Charging;
 
         readonly double[] pressed = Enumerable.Repeat(-100.0, Layout.Keys.Count).ToArray();
-        volatile string[] show; double showUntil; double capsTest, micTest, soundTest, volTest, winTest;
+        volatile string[] show; double showUntil; double capsTest, micTest, soundTest, volTest, winTest, tapTest;
         readonly Stopwatch clock = Stopwatch.StartNew();
         readonly Dictionary<string, Rgb> parsed = new Dictionary<string, Rgb>();
         Thread thread; volatile bool stop; double phase; public readonly MusicListener Music = new MusicListener(); public readonly MusicFrame Sound = new MusicFrame(); public readonly SignalBridge Signal = new SignalBridge(); public readonly CoverReader Cover = new CoverReader(); string phaseOf; Rgb[] coverNow;
@@ -267,7 +272,7 @@ namespace Cockpit
 
         public void KeyDown(int key) { pressed[key] = Now; }
         public void ShowKeys(string[] ids, double seconds) { showUntil = Now + seconds; show = ids; }
-        public void Test(string what) { double t = Now + 3; if (what == "caps") capsTest = t; if (what == "mic") micTest = t; if (what == "sound") soundTest = t; if (what == "volume") volTest = t; if (what == "winlock") winTest = t; }
+        public void Test(string what) { double t = Now + 3; if (what == "caps") capsTest = t; if (what == "mic") micTest = t; if (what == "sound") soundTest = t; if (what == "volume") volTest = t; if (what == "winlock") winTest = t; if (what == "tap") tapTest = t; }
 
         Rgb Col(string hex) { Rgb r; if (!parsed.TryGetValue(hex, out r)) parsed[hex] = r = Rgb.Parse(hex); return r; }
 
@@ -321,6 +326,7 @@ namespace Cockpit
             bool mic = (Cfg.MicOn && Audio.MicMuted) || now < micTest;
             if (mic && Cfg.MicStyle == "Alles") for (int i = 0; i < outp.Length; i++) outp[i] = new Rgb(255, 0, 0).Scale(bright);
             if ((Cfg.WinLockOn && WinLock) || now < winTest) mark("Win", Cfg.WinLockColor);
+            if (now < tapShow || now < tapTest || Cfg.TapOn && Cfg.Tap == 1) { string tc = Cfg.Tap == 1 || now < tapTest ? Cfg.TapColor : "#FF2020"; mark("A", tc); mark("D", tc); }
             if (Cfg.NumOn && Num) mark("Num", Cfg.NumColor);
             if ((Cfg.CapsOn && Caps) || now < capsTest)
             {

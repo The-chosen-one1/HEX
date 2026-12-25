@@ -237,7 +237,7 @@ namespace Cockpit
         string State()
         {
             string t = (CapsOn != null && CapsOn() ? "1" : "0") + (MuteOn != null && MuteOn() ? "1" : "0") + "|";
-            if (Pressed != null) for (int k = 0; k < Layout.Keys.Count; k++) if (Pressed(k)) t += k + ","; if (Tested != null && Tested.Count > 0) t += "t" + Tested.Count; return t;
+            if (Pressed != null) for (int k = 0; k < Layout.Keys.Count; k++) if (Pressed(k)) t += k + ","; if (Tested != null && Tested.Count > 0) t += "t" + string.Join(",", Tested); return t;
         }
 
         void Cap(DrawingContext dc, int k, bool down) { dc.DrawGeometry(down ? TopDown : Top, TopPen, top[k]); Geometry g; if (subs.TryGetValue(k, out g)) dc.DrawGeometry(Dim, null, g); }

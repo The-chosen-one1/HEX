@@ -52,6 +52,40 @@ namespace Cockpit
             string song = "", err = ""; byte[] pic = null; var th = new Thread(() => { try { MediaSession.Read("auto", null, true, out song, out pic); } catch (Exception ex) { err = ex.ToString(); } }); th.SetApartmentState(ApartmentState.MTA); th.Start(); th.Join(9000);
             Check("Cover vom laufenden Lied lesbar (" + (pic == null ? "kein Bild" : pic.Length / 1024 + " KB") + ") " + err, err == "");
         }
+        static void Spin(int ms) { var z = Stopwatch.StartNew(); while (z.ElapsedMilliseconds < ms) { System.Windows.Forms.Application.DoEvents(); Thread.Sleep(3); } }
+        static string Trail(List<Send.Input> l) { lock (l) return string.Join(" ", l.Select(i => i.Type == 0 ? "rad" + i.Data + (i.MouseFlags == 0x1000 ? "h" : "") : (i.Flags & 4) != 0 ? ((i.Flags & 2) != 0 ? "" : "'" + (char)i.Scan) : ((i.Flags & 2) != 0 ? "-" : "+") + (i.Vk != 0 ? "v" + i.Vk.ToString("X2") : ((i.Flags & 1) != 0 ? "E0" : "") + i.Scan.ToString("X2"))).Where(x => x != "")); }
+        // Eigene Tasten, Makros, Rad und Speed Tap. Verschickt wird nichts, die Tasten landen in einer Liste.
+        static void KeyTests(App app, Config cfg, Engine e, Action<int, int, int, int> say, Func<string, Rgb> at, Func<string[], HashSet<int>> dec)
+        {
+            var got = new List<Send.Input>(); var wasOut = Send.Out; var wasDown = Send.IsDown; Send.Out = i => { lock (got) got.AddRange(i); }; Send.IsDown = v => false; var did = new List<string>(); app.Did = did.Add; app.CanTell = () => true;
+            Func<KeyRule, int, string> run = (r, ms) => { lock (got) got.Clear(); app.Run(r); var z = Stopwatch.StartNew(); while (app.Player.Playing != null && z.ElapsedMilliseconds < ms) Thread.Sleep(3); return Trail(got); };
+            Check("Tasten: Ctrl + C kommt richtig an", run(new KeyRule { Kind = "tasten", Value = "LCtrl C" }, 500) == "+1D +2E -2E -1D"); Check("Tasten: Pfeil als Sondertaste", run(new KeyRule { Kind = "tasten", Value = "Up" }, 500) == "+E048 -E048");
+            Check("Tasten: Text mit Umlaut, Euro und Zeilenumbruch", run(new KeyRule { Kind = "text", Value = "gg ä€\r\n!" }, 800) == "'g 'g '  'ä '€ +1C -1C '!");
+            Send.IsDown = v => v == 0xA2 || v == 0xA4; Check("Tasten: gehaltene Zusatztasten werden vorher losgelassen", run(new KeyRule { Kind = "text", Value = "a" }, 500) == "-vA2 +vE8 -vE8 -vA4 'a"); Send.IsDown = v => false;
+            int clock = 1000; var rec = new KeyRecorder { Clock = () => clock }; Action<string, bool, int> k = (sc, d, w) => { clock += w; rec.Take(sc, d); }; k("2A", true, 0); k("1E", true, 50); k("1E", true, 30); k("1E", false, 40); k("2A", false, 10); k("E048", true, 200); string mac = rec.Finish();
+            Check("Makro: Aufnahme mit Zeiten, ohne Wiederholungen, nichts bleibt haengen (" + mac + ")", mac == "+2A:0 +1E:50 -1E:70 -2A:10 +E048:200 -E048:20" && KeyTools.Write(KeyTools.Read(mac)) == mac && KeyTools.Read("quatsch +ZZ:1 +1E:x").Count == 0);
+            var z1 = Stopwatch.StartNew(); string slow = run(new KeyRule { Kind = "makro", Value = mac }, 2000); long t1 = z1.ElapsedMilliseconds; z1.Restart(); string fast = run(new KeyRule { Kind = "makro", Value = mac, Fast = true, Repeat = 3 }, 2000); long t2 = z1.ElapsedMilliseconds; string one = "+2A +1E -1E -2A +E048 -E048";
+            Check("Makro: Tempo wie aufgenommen (" + t1 + " ms), schnell dreimal (" + t2 + " ms)", slow == one && t1 >= 340 && fast == one + " " + one + " " + one && t2 < 1200);
+            var loop = new KeyRule { Kind = "makro", Value = "+1E:0 -1E:200", Repeat = 0, Fast = true }; app.Player.Front = () => new IntPtr(5); lock (got) got.Clear(); app.Run(loop); Thread.Sleep(300); bool runs = app.Player.Playing != null; app.Run(loop); Thread.Sleep(120); string lt = Trail(got); bool ends = app.Player.Playing == null;
+            Check("Makro: Dauerlauf stoppt beim zweiten Druck und laesst alles los", runs && ends && lt.Split(' ').Count(x => x == "+1E") >= 3 && lt.Split(' ').Count(x => x == "+1E") == lt.Split(' ').Count(x => x == "-1E"));
+            int win = 5; app.Player.Front = () => new IntPtr(win); app.Run(loop); Thread.Sleep(120); win = 6; Thread.Sleep(200); Check("Makro: Dauerlauf stoppt, wenn das Fenster wechselt", app.Player.Playing == null); app.Player.Front = Native.GetForegroundWindow;
+            Check("Tasten: Schreibtasten sind geschuetzt", KeyTools.Problem("A", 0) != null && KeyTools.Problem("A", 4) != null && KeyTools.Problem("A", 2) == null && KeyTools.Problem("Ins", 0) == null && KeyTools.Problem("N7", 0) == null && KeyTools.Problem("Q", 3) != null && KeyTools.Problem("K", 3) == null && KeyTools.Problem("LShift", 0) != null && KeyTools.Problem("Fn", 2) != null && KeyTools.Problem("Tab", 1) != null && KeyTools.Problem("Enter", 0) != null);
+            Check("Tasten: Windows-Nummern stimmen", KeyTools.Vk("Ins") == 0x2D && KeyTools.Vk("PgUp") == 0x21 && KeyTools.Vk("F1") == 0x70 && KeyTools.Vk("F12") == 0x7B && KeyTools.Vk("N7") == 0x67 && KeyTools.Vk("N+") == 0x6B && KeyTools.Vk("N/") == 0x6F && KeyTools.Vk("Del") == 0x2E && KeyTools.Vk("Right") == 0x27 && Layout.Keys.Where(x => KeyTools.Problem(x.Id, 2) == null).All(x => KeyTools.Vk(x.Id) > 0));
+            cfg.Rules = new List<KeyRule> { new KeyRule { Key = "Ins", Value = "play" }, new KeyRule { Key = "PgUp", Kind = "start", Value = "notepad.exe" } }; app.RuleHit(0); app.RuleHit(1); app.RuleHit(7); Check("Tasten: Aktion und Programm werden ausgeloest", string.Join("|", did) == "play|start notepad.exe");
+            did.Clear(); app.InGame = true; app.RuleHit(0); cfg.KeysPause = false; app.RuleHit(0); cfg.KeysPause = true; app.InGame = false; Check("Tasten: im Spiel aus, wenn eingeschaltet", did.Count == 1);
+            var copy = Json.Read<Config>(Json.Write(cfg)); Check("Tasten: bleiben gespeichert", copy.Rules.Count == 2 && copy.Rules[1].Value == "notepad.exe" && copy.Rules[0].On && copy.KeysPause && copy.WheelFn == "scroll");
+
+            did.Clear(); cfg.WheelFn = "zoom"; say(0x91, 0, 0, 3); int light = cfg.Light; say(0x72, 1, 0, 0); say(0x72, 4, 0, 0); Spin(100); Check("Rad: eigene Funktion im vierten Modus, Licht bleibt", string.Join("|", did) == "rad zoom hoch|rad zoom runter" && cfg.Light == light);
+            app.Did = null; lock (got) got.Clear(); say(0x72, 1, 0, 0); cfg.WheelFn = "seite"; say(0x72, 4, 0, 0); Check("Rad: Zoom und seitlich scrollen kommen richtig an", Trail(got) == "+vA2 rad120 -vA2 rad-120h");
+            lock (got) got.Clear(); cfg.WheelFn = "eigene"; cfg.WheelA = "LCtrl B"; say(0x72, 1, 0, 0); Spin(120); say(0x72, 4, 0, 0); Spin(60); Check("Rad: eigene Tasten", Trail(got) == "+1D +30 -30 -1D"); app.Did = did.Add; did.Clear(); cfg.WheelFn = "scroll"; say(0x72, 1, 0, 0); Check("Rad: normales Scrollen bleibt unangetastet", did.Count == 0);
+
+            var seen = new List<string>(); app.Shown = seen.Add; cfg.Overlay = true; cfg.Tap = -1; cfg.CapsOn = true; Action wait = () => Spin(140); bool capsWas = e.Caps;
+            say(0x78, 0, 0, 1); wait(); Check("Speed Tap: Fn + Caps meldet an, A und D leuchten, Caps bleibt unberuehrt", cfg.Tap == 1 && seen.Contains("Speed Tap an") && at("A").Hex == cfg.TapColor && at("D").Hex == cfg.TapColor && e.Caps == capsWas);
+            say(0x78, 0, 0, 0); wait(); var tr = e.Render(e.Now, 0.01); int ai = Layout.Leds.FindIndex(l => Layout.Keys[l.Key].Id == "A"); Check("Speed Tap: aus zeigt kurz Rot", cfg.Tap == 0 && tr[ai].Hex == "#FF2020" && at("A").Hex != "#FF2020"); app.Key("3A", true); app.Key("3A", false); say(0x78, 0, 0, 1); wait(); Check("Speed Tap: normales Caps schaltet nichts um", cfg.Tap == 0);
+            Action<bool> both = fast1 => { app.Physical(dec(new[] { "A" })); app.Key("1E", true); app.Physical(dec(new[] { "A", "D" })); if (fast1) app.Key("1E", false); app.Key("20", true); Spin(90); app.Physical(dec(new string[0])); app.Key("20", false); app.Key("1E", false); };
+            both(true); bool once = cfg.Tap == 0; both(true); Check("Speed Tap: erkennt es am Verhalten (an)", once && cfg.Tap == 1); both(false); both(false); Check("Speed Tap: erkennt es am Verhalten (aus)", cfg.Tap == 0);
+            Send.Out = wasOut; Send.IsDown = wasDown; app.Did = null; app.Shown = null; cfg.Rules = new List<KeyRule>(); cfg.WheelA = ""; cfg.Tap = -1; cfg.Overlay = false;
+        }
         // Dasselbe Kunst-Lied, zur Haelfte leiser gedreht. Das Licht soll danach genauso abgehen.
         static double[] Quiet(double before, double after, bool breakOnly = false)
         {
@@ -198,7 +232,7 @@ namespace Cockpit
               app.Next(-1); app.UseSet(""); app.Activate("lava"); app.UseSet("main"); Check("Profil merkt sich sein letztes Licht", cfg.ActiveId == "langsam"); mainSet.Items.Add("weg"); Check("Geloeschtes Licht stoert nicht", cfg.InSet().Count == 3); mainSet.Items.Remove("weg"); app.UseSet(""); app.Activate(profWas);
               var osd = app.Osd; osd.Hidden = true; float bar = 101; bool glide = true; for (int i = 10; i >= 1; i--) { osd.Say("Licht " + i * 10 + " %", "#9000FF", i * 10); var z = Stopwatch.StartNew(); while (z.ElapsedMilliseconds < 60) { System.Windows.Forms.Application.DoEvents(); Thread.Sleep(2); glide &= osd.Bar <= bar; bar = osd.Bar; } } Check("Einblendung: ein Fenster fuer 10 Schritte, Balken gleitet", osd.Made == 1 && glide && bar < 30); osd.Close(); osd.Hidden = false;
               app.Shown = null; }
-            say(0x78, 0, 0, 1); Check("Caps meldet die Tastatur selbst", at("Caps").Hex == "#FFFFFF"); say(0x78, 0, 0, 0); say(0x81, 2, 1, 0x5A); Check("Akku meldet die Tastatur selbst", e.Battery == 90 && e.Charging && !e.Caps); app.MicHit = null;
+            KeyTests(app, cfg, e, say, at, dec); say(0x81, 2, 1, 0x5A); Check("Akku meldet die Tastatur selbst", e.Battery == 90 && e.Charging && !e.Caps); app.MicHit = null;
 
             string js = new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(cfg); Check("Einstellungen: eigener Leser versteht das alte Format", Json.Write(Json.Read<Config>(js)) == Json.Write(cfg) && new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<Config>(Json.Write(cfg)).Profiles.Count == cfg.Profiles.Count);
             var odd = new OwnCombo { Keys = "a\"b\\c\n\u00e4\u20ac", Text = null }; var od2 = Json.Read<OwnCombo>(Json.Write(odd)); Check("Einstellungen: Sonderzeichen", od2.Keys == odd.Keys && od2.Text == null);
@@ -224,16 +258,20 @@ namespace Cockpit
             var w = new MainWindow(app); var root = (FrameworkElement)w.Content; w.Content = null;
             var host = new System.Windows.Controls.Border { Child = root, Background = U.Res("Grund"), Width = 1264, Height = 851 }; host.Resources.MergedDictionaries.Add(U.Dict);
             System.Windows.Documents.TextElement.SetFontFamily(host, new FontFamily("Segoe UI Variable Text, Segoe UI")); System.Windows.Documents.TextElement.SetForeground(host, U.Res("Text"));
-            string[] prof = { "langsam", "langsam", "bereiche", "lila", "polar", "zocken", "zocken", "regenbogen", "lava", "ozean" };
+            string[] prof = { "langsam", "langsam", "bereiche", "lila", "lilawelle", "lilawelle", "polar", "zocken", "zocken", "regenbogen", "lava", "ozean" };
             for (int i = 0; i < MainWindow.Pages.Length; i++)
             {
                 cfg.ActiveId = prof[i]; cfg.SetId = i < 2 ? "main" : ""; w.Go(MainWindow.Pages[i]); if (i == 3) { e.Caps = true; app.Audio.MicMuted = true; } else { e.Caps = false; app.Audio.MicMuted = false; }
-                if (i == 7) foreach (var s in new[] { "10", "11", "12", "1E" }) { app.Key(s, true); if (s != "12") app.Key(s, false); }
+                if (i == 9) foreach (var s in new[] { "10", "11", "12", "1E" }) { app.Key(s, true); if (s != "12") app.Key(s, false); }
                 e.Frame = e.Render(900 + i, 0.4);
                 host.Measure(new Size(1264, 851)); host.Arrange(new Rect(0, 0, 1264, 851)); w.Tick(); for (int n = 0; n < 11; n++) w.Tick(); host.UpdateLayout();
                 var bmp = new RenderTargetBitmap(1264, 851, 96, 96, PixelFormats.Pbgra32); bmp.Render(host);
                 var enc = new PngBitmapEncoder(); enc.Frames.Add(BitmapFrame.Create(bmp)); using (var f = File.Create(Path.Combine(dir, "seite" + (i + 1) + ".png"))) enc.Save(f);
             }
+            Action<string> shot = nm => { e.Frame = e.Render(940, 0.03); host.Measure(new Size(1264, 851)); host.Arrange(new Rect(0, 0, 1264, 851)); for (int n = 0; n < 12; n++) w.Tick(); host.UpdateLayout(); var sb = new RenderTargetBitmap(1264, 851, 96, 96, PixelFormats.Pbgra32); sb.Render(host); var sc = new PngBitmapEncoder(); sc.Frames.Add(BitmapFrame.Create(sb)); using (var f = File.Create(Path.Combine(dir, nm + ".png"))) sc.Save(f); };
+            cfg.ActiveId = "lila"; cfg.Rules = new List<KeyRule> { new KeyRule { Key = "Ins", Value = "shot" }, new KeyRule { Key = "PgDn", Kind = "text", Value = "gg wp, war ein gutes Match!" }, new KeyRule { Key = "K", Mods = 3, Kind = "makro", Value = "+1E:0 -1E:80 +20:90 -20:70 +11:100 -11:60", Repeat = 3 } }; w.Go("Tasten"); shot("tasten_liste");
+            w.EditRule(new KeyRule(), true); shot("tasten_neu"); w.EditRule(cfg.Rules[2].Copy(), false); shot("tasten_makro"); w.EditRule(new KeyRule { Key = "A", Kind = "text", Value = "Hallo" }, true); shot("tasten_warnung"); w.EditRule(new KeyRule { Key = "F9", Kind = "tasten", Value = "LCtrl LShift T" }, true); shot("tasten_kombi");
+            cfg.WheelFn = "eigene"; cfg.WheelA = "LCtrl N+"; w.Go("Rad"); shot("rad_eigene"); cfg.WheelFn = "scroll"; cfg.WheelA = ""; cfg.Tap = 1; w.Go("Spiele"); shot("spiele_tap"); cfg.Tap = -1; cfg.Rules = new List<KeyRule>();
             cfg.ActiveId = "eq"; w.Go("Licht"); for (int i = 0; i < 40; i++) { var b = new float[MusicListener.N]; for (int k = 0; k < b.Length; k++) b[k] = (float)Math.Max(0.1, 0.62 + 0.3 * Math.Sin(k * 1.4) - k * 0.02); e.Sound.Push(b, 0.6, 0.5); }
             e.Frame = e.Render(950, 0.03); host.Measure(new Size(1264, 851)); host.Arrange(new Rect(0, 0, 1264, 851)); for (int n = 0; n < 12; n++) w.Tick(); host.UpdateLayout(); var eb = new RenderTargetBitmap(1264, 851, 96, 96, PixelFormats.Pbgra32); eb.Render(host); var ec = new PngBitmapEncoder(); ec.Frames.Add(BitmapFrame.Create(eb)); using (var f = File.Create(Path.Combine(dir, "musik.png"))) ec.Save(f);
             foreach (var id in new[] { "musik2", "cover", "langsam", "signal" })

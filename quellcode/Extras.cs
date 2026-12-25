@@ -10,6 +10,51 @@ using System.Threading;
 namespace Cockpit
 {
     // Bedient nur Spotify. Vor und zurueck geht an das Spotify-Fenster selbst, damit kein Browser dazwischenfunkt.
+    // Der Lautstaerke-Regler in der Spotify-App selbst, ueber die Bedienungshilfen von Windows. Geht im Hintergrund, Spotify kommt nicht nach vorne.
+    [ComImport, Guid("30cbe57d-d9d0-452a-ab13-7ac5ac4825ee"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IUia
+    {
+        void a1(); void a2(); void a3(); [PreserveSig] int FromHandle(IntPtr h, out IUiaItem e); void a5(); void a6(); void a7(); void a8(); void a9(); void a10(); void a11(); void a12(); void a13(); void a14(); void a15(); void a16(); void a17(); void a18(); void a19(); void a20();
+        [PreserveSig] int Property(int id, [MarshalAs(UnmanagedType.Struct)] object value, [MarshalAs(UnmanagedType.IUnknown)] out object cond);
+    }
+    [ComImport, Guid("d22108aa-8ac5-49a5-837b-37bbb3d7591e"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IUiaItem
+    {
+        void b1(); void b2(); void b3(); [PreserveSig] int FindAll(int scope, [MarshalAs(UnmanagedType.IUnknown)] object cond, out IUiaList l); void b5(); void b6(); void b7(); void b8(); void b9(); void b10(); void b11(); void b12(); void b13();
+        [PreserveSig] int Pattern(int id, [MarshalAs(UnmanagedType.IUnknown)] out object p);
+    }
+    [ComImport, Guid("14314595-b4bc-4055-95f2-58f2e42c9855"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IUiaList { [PreserveSig] int Count(out int n); [PreserveSig] int At(int i, out IUiaItem e); }
+    [ComImport, Guid("59213f4f-7346-49e5-b120-80555987a148"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IUiaRange { [PreserveSig] int Set(double v); [PreserveSig] int Value(out double v); [PreserveSig] int ReadOnly(out int b); [PreserveSig] int Max(out double v); [PreserveSig] int Min(out double v); }
+
+    public static class SpotifyKnob
+    {
+        [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+        static IUiaRange knob; static IntPtr of; static readonly object gate = new object();
+        // Der einzige Regler von 0 bis 1 ist die Lautstaerke, egal in welcher Sprache Spotify laeuft
+        static IUiaRange Find(IntPtr h, int patience)
+        {
+            var u = (IUia)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("ff48dba4-60ef-4201-aa87-54103eef594e"))); object c; if (u.Property(30003, 50015, out c) != 0) return null; var clock = Stopwatch.StartNew();
+            do
+            {
+                IUiaItem root, e; IUiaList l; int n; if (u.FromHandle(h, out root) == 0 && root != null && root.FindAll(4, c, out l) == 0 && l != null && l.Count(out n) == 0)
+                    for (int i = 0; i < n; i++) { object p; double lo, hi; if (l.At(i, out e) != 0 || e.Pattern(10003, out p) != 0) continue; var r = p as IUiaRange; if (r != null && r.Min(out lo) == 0 && r.Max(out hi) == 0 && lo == 0 && hi == 1) return r; }
+                Thread.Sleep(120);     // beim ersten Mal baut Spotify seine Liste erst auf
+            } while (clock.ElapsedMilliseconds < patience); return null;
+        }
+        // Aendert den Regler um add und liefert den neuen Stand. -1 = kein Regler erreichbar
+        public static double Turn(IntPtr h, double add, int patience = 1500)
+        {
+            lock (gate)
+            {
+                if (!IsWindow(h)) { knob = null; return -1; } double v = 0; if (knob == null || of != h || knob.Value(out v) != 0) { knob = Find(h, patience); of = h; if (knob == null || knob.Value(out v) != 0) { knob = null; return -1; } }
+                if (add == 0) return v; double to = Math.Max(0, Math.Min(1, Math.Round((v + add) * 100) / 100)); if (knob.Set(to) != 0) { knob = Find(h, patience); if (knob == null || knob.Set(to) != 0) { knob = null; return -1; } }
+                Thread.Sleep(30); return knob.Value(out v) == 0 ? v : to;     // Spotify rundet selbst auf ganze Zehner
+            }
+        }
+    }
+
     public static class Spotify
     {
         delegate bool Each(IntPtr h, IntPtr l);
@@ -117,8 +162,9 @@ namespace Cockpit
                 Interlocked.Add(ref spotSteps, what == "hoch" ? 1 : -1); if (Interlocked.Exchange(ref spotBusy, 1) == 1) return;
                 ThreadPool.QueueUserWorkItem(o =>
                 {
-                    float v = -1; try { int s; while ((s = Interlocked.Exchange(ref spotSteps, 0)) != 0) v = MusicListener.Volume("Spotify", s * 0.05f); } catch (Exception ex) { Log.Write("Spotify: " + ex.Message); } finally { spotBusy = 0; }
-                    int pc = (int)Math.Round(v * 100); Back(() => Osd.Say(v < 0 ? "Spotify spielt gerade nicht" : "Spotify " + pc + " %", "#1ED760", v < 0 ? -1 : pc));
+                    // Erst der Regler in der App. Ist er nicht erreichbar, etwa weil Spotify nur neben der Uhr sitzt, hilft Windows aus.
+                    double v = -1; bool inApp = false; try { int s; while ((s = Interlocked.Exchange(ref spotSteps, 0)) != 0) { v = SpotifyKnob.Turn(Spotify.Window(), s * 0.1); inApp = v >= 0; if (!inApp) v = MusicListener.Volume("Spotify", s * 0.05f); } } catch (Exception ex) { Log.Write("Spotify: " + ex.Message); } finally { spotBusy = 0; }
+                    int pc = (int)Math.Round(v * 100); Back(() => Osd.Say(v < 0 ? "Spotify ist nicht offen" : (inApp ? "Spotify " : "Spotify in Windows ") + pc + " %", "#1ED760", v < 0 ? -1 : pc));
                 }); return;
             }
             ThreadPool.QueueUserWorkItem(o =>

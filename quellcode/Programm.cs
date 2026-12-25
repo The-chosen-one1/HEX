@@ -359,11 +359,11 @@ namespace Cockpit
                 if (Within(scrollAt, 250)) { Cfg.WheelMode = 3; sure = true; SyncWheel(); } else if (nr >= 2) { Cfg.WheelMode = 2; sure = guessed = true; Dim(code); }
             });
         }
-        // Ganz aus geht nur mit Fn + Pfeil, damit man das Licht nicht aus Versehen wegdreht
+        // In 5er-Schritten bis ganz aus, hochdrehen holt das Licht zurueck
         void Dim(int code)
         {
             if (!Cfg.WheelLight || !Cfg.LightOn) return; int l = Cfg.Light; bool up = code == (Cfg.WheelUp == 4 ? 4 : 1);
-            SetLight(up ? l / 5 * 5 + 5 : Math.Max(Math.Min(l, 5), (l + 4) / 5 * 5 - 5));
+            SetLight(up ? l / 5 * 5 + 5 : (l + 4) / 5 * 5 - 5);
         }
         void SetWheel(int mode)
         {

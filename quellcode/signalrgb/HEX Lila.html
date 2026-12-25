@@ -1,0 +1,38 @@
+<head>
+  <title>HEX Lila</title>
+  <meta description="Tiefes, sattes Lila für den ganzen PC. Ruhig, ohne Blinken." />
+  <meta publisher="HEX" />
+
+  <meta property="staerke" label="Intensität" tooltip="Wie hell das Lila leuchtet." type="number" min="5" max="100" default="55" />
+  <meta property="bewegung" label="Bewegung" tooltip="0 = steht still, höher = das Licht zieht langsam durch den PC." type="number" min="0" max="100" default="30" />
+  <meta property="farbe" label="Farbe" type="color" min="0" max="360" default="#7200E6" />
+</head>
+
+<body style="margin: 0; padding: 0; background: #000;">
+  <canvas id="exCanvas" width="320" height="200"></canvas>
+</body>
+
+<script>
+  // Vorschau im Browser
+  if (window.staerke === undefined) window.staerke = 55;
+  if (window.bewegung === undefined) window.bewegung = 30;
+  if (window.farbe === undefined) window.farbe = "#7200E6";
+
+  const ctx = document.getElementById("exCanvas").getContext("2d");
+  const zahl = (v, n) => isNaN(Number(v)) ? n : Math.max(0, Math.min(100, Number(v))) / 100;
+  const rgb = h => { const t = /^#?([0-9a-f]{6})/i.exec(String(h)), n = parseInt(t ? t[1] : "7200E6", 16); return [n >> 16, n >> 8 & 255, n & 255]; };
+  let weg = 0, davor = Date.now();
+
+  function draw() {
+    const jetzt = Date.now(), dt = Math.min(0.1, (jetzt - davor) / 1000); davor = jetzt; weg += dt * zahl(bewegung, 0.3) * 0.25;
+    const f = rgb(farbe), hell = zahl(staerke, 0.55), hub = Math.min(1, zahl(bewegung, 0.3) * 4), g = ctx.createLinearGradient(0, 0, 320, 120);
+    // Zwei weiche Wellen: dunkles Lila, darüber ein wärmeres Violett. Ohne Grün, sonst wirkt es an LEDs ausgewaschen.
+    for (let i = 0; i <= 16; i++) {
+      const x = i / 16, a = 0.5 + 0.5 * Math.sin((x - weg) * 6.283), b = 0.5 + 0.5 * Math.sin((x * 0.6 + weg * 0.7) * 6.283 + 2);
+      const k = hell * (1 - hub * 0.5 * a), warm = hub * 45 * b;
+      g.addColorStop(x, "rgb(" + Math.round(Math.min(255, f[0] + warm) * k) + "," + Math.round(f[1] * k) + "," + Math.round(f[2] * k) + ")");
+    }
+    ctx.fillStyle = g; ctx.fillRect(0, 0, 320, 200); window.requestAnimationFrame(draw);
+  }
+  window.requestAnimationFrame(draw);
+</script>

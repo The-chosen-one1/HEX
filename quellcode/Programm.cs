@@ -208,7 +208,7 @@ namespace Cockpit
             if ((scan == "3A" || scan == "45") && isDown && sink != null) After(40, () => ReadLocks(false));
             int k; if (Layout.ByScan.TryGetValue(scan, out k)) { if (isDown) Engine.KeyDown(k); if (KeySeen != null) KeySeen(k, isDown); }
             if (loud != null && isDown && !held.Contains(scan) && KeyTools.Keys(loud.Key).Length == 1 && KeyTools.Scan(loud.Key) == scan) Player.Stop();     // nochmal druecken haelt an
-            if (isDown) Leak(scan); string twin = Twin(scan); bool fresh = isDown ? held.Add(scan) : held.Remove(scan) | (twin != null && eaten.Remove(twin) && held.Remove(twin)); if (!isDown) eaten.Remove(scan); if (fresh) Chords(isDown, scan); if (fresh && isDown) PadHit(scan);
+            if (isDown) Leak(scan); string twin = Twin(scan); bool fresh = isDown ? held.Add(scan) : held.Remove(scan) | (twin != null && eaten.Remove(twin) && held.Remove(twin)); if (!isDown) eaten.Remove(scan); if (fresh) { LoneLook(scan, isDown); Chords(isDown, scan); } if (fresh && isDown) PadHit(scan);
             if (learning != null)
             {
                 if (isDown) learnMax.Add(scan);
@@ -228,11 +228,11 @@ namespace Cockpit
         public void Physical(HashSet<int> now)
         {
             if (now.Contains(F5) && !phys.Contains(F5) && !now.Contains(WinKey) && Within(winSeen, 60) && Cfg.MicKeyOn && learning == null) MicKey();
-            if (now.Contains(WinKey) && !phys.Contains(WinKey) && sink != null)
-                After(200, () => { if (!Within(winSeen, 400) && !Within(lockAt, 400) && !Engine.WinLock) SetWinLock(true); });   // gedrueckt, aber Windows merkt nichts: gesperrt
+            if (now.Contains(WinKey) && !phys.Contains(WinKey) && (sink != null || Shown != null))
+                After(200, () => { if (Within(winSeen, 400) || Within(lockAt, 400)) return; if (!Engine.WinLock) SetWinLock(true); else WinTell(); });   // gedrueckt, aber Windows merkt nichts: gesperrt
             for (int i = 0; i < 4; i++) if (now.Contains(Arrow(i)) && !phys.Contains(Arrow(i)) && Cfg.FnArrows && Cfg.LightOn && learning == null) { int a = i, at = Environment.TickCount; After(50, () => ArrowCheck(a, at)); }
             if (now.Contains(KeyA) && now.Contains(KeyD) && !(phys.Contains(KeyA) && phys.Contains(KeyD))) After(45, TapLook);
-            var was = phys; phys = now; foreach (int k in was) if (k >= 0 && !now.Contains(k)) { string sc = Layout.Keys[k].Scan.Split(' ')[0]; if (eaten.Remove(sc)) held.Remove(sc); }
+            if (now.Count > 1) lone = null; var was = phys; phys = now; foreach (int k in was) if (k >= 0 && !now.Contains(k)) { string sc = Layout.Keys[k].Scan.Split(' ')[0]; if (eaten.Remove(sc)) held.Remove(sc); }
             if (chords.Count > 0 && Recording == null && learning == null && !now.SetEquals(was)) Chords(now.Any(k => !was.Contains(k)), null);
         }
 
@@ -260,14 +260,14 @@ namespace Cockpit
         public readonly KeyPlayer Player = new KeyPlayer(); public Action<string, bool> Recording; public readonly HashSet<string> Refused = new HashSet<string>(); int rulesOn; public bool InGame;
         public bool KeysAsleep { get { return Recording != null; } }
         public bool IsOff(string page) { return Cfg.Off.Contains(page); }
-        bool Awake(KeyRule x) { return x.On && !IsOff(x.Kind == "makro" ? "Makros" : "Tasten") && !KeysAsleep && (x.Game || !InGame) && !KeyTools.Empty(x) && KeyTools.Problem(x.Key, x.Mods) == null; }
+        bool Awake(KeyRule x) { return x.On && !IsOff(x.Kind == "makro" ? "Makros" : "Tasten") && !KeysAsleep && (x.Game || !InGame) && !KeyTools.Empty(x) && KeyTools.Problem(x) == null; }
         public void ApplyRules()
         {
-            chords = Cfg.Rules.Where(x => Awake(x) && KeyTools.Keys(x.Key).Length > 1).ToList(); chordOn = null; Swallow(new List<string>());
+            chords = Cfg.Rules.Where(x => Awake(x) && x.Key != "" && (KeyTools.Keys(x.Key).Length > 1 || x.Sides != 0)).OrderBy(x => x.Sides == 0).ToList(); lones = Cfg.Rules.Where(x => Awake(x) && KeyTools.Lone(x)).ToList(); chordOn = null; Swallow(new List<string>());
             if (sink == null) return; for (int i = 0; i < rulesOn; i++) { Native.UnregisterHotKey(sink.Handle, 100 + i); Native.UnregisterHotKey(sink.Handle, 300 + i); } rulesOn = 0; Refused.Clear(); if (KeysAsleep) return; rulesOn = Math.Min(190, Cfg.Rules.Count);
             for (int i = 0; i < rulesOn; i++)
             {
-                var x = Cfg.Rules[i]; if (!Awake(x) || KeyTools.Keys(x.Key).Length > 1 || loud != null && (x.Mods & ~4) == 0 && KeyTools.Uses(loud, x.Key)) continue; int vk = KeyTools.Vk(x.Key); uint calm = x.Kind == "tasten" || x.Value == "louder" || x.Value == "quieter" ? 0 : 0x4000u;
+                var x = Cfg.Rules[i]; if (!Awake(x) || KeyTools.Keys(x.Key).Length != 1 || x.Sides != 0 || loud != null && (x.Mods & ~4) == 0 && KeyTools.Uses(loud, x.Key)) continue; int vk = KeyTools.Vk(x.Key); uint calm = x.Kind == "tasten" || x.Value == "louder" || x.Value == "quieter" ? 0 : 0x4000u;
                 if (vk == 0 || !Native.RegisterHotKey(sink.Handle, 100 + i, (uint)x.Mods | calm, (uint)vk)) Refused.Add(x.Id);
                 if (vk != 0 && (x.Mods & 3) == 1 && (x.Right || !KeyTools.TypesOnAltGr(x.Key))) Native.RegisterHotKey(sink.Handle, 300 + i, (uint)x.Mods | 2 | calm, (uint)vk);     // dieselbe Kombi mit dem rechten Alt
             }
@@ -293,10 +293,22 @@ namespace Cockpit
         // Rechtes Alt: Windows macht Ctrl + Alt daraus, gemeint ist aber Alt
         bool RightAlt { get { return Down().Contains("E038"); } }
         bool Fits(int want) { int m = HeldMods(); return RightAlt ? (want & 1) != 0 && (want & ~3) == (m & ~3) : want == m; }
+        // Bei „Ctrl rechts“ und „Umschalt rechts“ zaehlt nur die rechte Taste. Links bleibt frei, zum Beispiel zum Kopieren.
+        bool Fits(KeyRule x)
+        {
+            if (!Fits(x.Mods)) return false; if (x.Sides == 0) return true; var d = Down().ToList(); return ((x.Sides & 2) == 0 || d.Contains("E01D") && (RightAlt || !d.Contains("1D"))) && ((x.Sides & 4) == 0 || d.Contains("36") && !d.Contains("2A"));
+        }
+        // Die rechte Taste ganz allein: kurz antippen, ohne etwas anderes dabei
+        List<KeyRule> lones = new List<KeyRule>(); string lone; int loneAt;
+        void LoneLook(string scan, bool isDown)
+        {
+            if (lones.Count == 0) return; if (isDown) { lone = held.Count == 1 && (scan == "36" || scan == "E01D") ? scan : null; loneAt = Environment.TickCount; return; }
+            if (lone != scan) return; lone = null; if (!Within(loneAt, 400) || Player.Playing != null) return; var x = lones.FirstOrDefault(z => z.Mods == KeyTools.ModOfScan(scan)); if (x != null) Run(x);
+        }
         List<KeyValuePair<KeyRule, string>> Missing()
         {
             var r = new List<KeyValuePair<KeyRule, string>>(); if (chords.Count == 0) return r; var h = HeldKeys();
-            foreach (var x in chords) { if (!Fits(x.Mods)) continue; var l = KeyTools.Keys(x.Key); if (h.Count == l.Length - 1 && h.All(l.Contains)) r.Add(new KeyValuePair<KeyRule, string>(x, l.First(z => !h.Contains(z)))); } return r;
+            foreach (var x in chords) { if (!Fits(x)) continue; var l = KeyTools.Keys(x.Key); if (h.Count == l.Length - 1 && h.All(l.Contains)) r.Add(new KeyValuePair<KeyRule, string>(x, l.First(z => !h.Contains(z)))); } return r;
         }
         // Welche Tasten gerade nicht im Programm vorne landen sollen: die letzte fehlende, und mit Ctrl, Alt oder Win auch schon die erste. Zeichen wie @ bleiben schreibbar.
         List<string> Wanted()
@@ -304,7 +316,7 @@ namespace Cockpit
             var r = new List<string>(); if (chordOn != null) { var on = chords.FirstOrDefault(x => x.Id == chordOn); if (on != null) foreach (var k in KeyTools.Keys(on.Key)) r.Add(HeldMods() + " " + k); return r; }
             var h = HeldKeys(); foreach (var x in chords)
             {
-                var l = KeyTools.Keys(x.Key); if (!Fits(x.Mods) || !h.All(l.Contains)) continue; string m = (RightAlt ? x.Mods | 2 : x.Mods) + " ";
+                var l = KeyTools.Keys(x.Key); if (!Fits(x) || !h.All(l.Contains)) continue; string m = (RightAlt ? x.Mods | 2 : x.Mods) + " ";
                 if ((x.Mods & ~4) != 0 && !(RightAlt && KeyTools.TypesOnAltGr(l[0]) && l[0] != "M" && l[0] != "2" && l[0] != "3")) r.Add(m + l[0]); if (h.Count == l.Length - 1 || h.Count > ((x.Mods & ~4) != 0 ? 0 : 1)) foreach (var z in l) if (!h.Contains(z) || h.Count > 1) r.Add(m + z);     // halbe Kombi liegt schon: den Rest abfangen
             }
             return r;
@@ -323,7 +335,7 @@ namespace Cockpit
         static int VkOf(string h, int k) { return h == "38" ? 0xA4 : h == "E038" ? 0xA5 : h == "1D" ? 0xA2 : h == "E01D" ? 0xA3 : h == "2A" ? 0xA0 : h == "36" ? 0xA1 : h == "E05B" ? 0x5B : KeyTools.Vk(Layout.Keys[k].Id); }
         void Chords(bool fresh, string scan)
         {
-            if (chords.Count == 0) return; if (fresh && chordOn == null) Tidy(scan); var h = HeldKeys(); var full = chords.FirstOrDefault(x => Fits(x.Mods) && KeyTools.Keys(x.Key).Length == h.Count && KeyTools.Keys(x.Key).All(h.Contains));
+            if (chords.Count == 0) return; if (fresh && chordOn == null) Tidy(scan); var h = HeldKeys(); var full = chords.FirstOrDefault(x => Fits(x) && KeyTools.Keys(x.Key).Length == h.Count && KeyTools.Keys(x.Key).All(h.Contains));
             if (full != null) { if (fresh) ChordHit(full); } else if (chordOn != null && !chords.Any(x => x.Id == chordOn && KeyTools.Keys(x.Key).Any(h.Contains))) chordOn = null; Swallow(Wanted());
         }
         void ChordHit(KeyRule x) { if (chordOn != null) return; chordOn = x.Id; Send.Mask(); Player.Erase = x.Kind == "text" ? leaked : 0; leaked = 0; Run(x); }
@@ -338,13 +350,13 @@ namespace Cockpit
         void PadHit(string scan)
         {
             int k; if (loud != null || learning != null || KeysAsleep || Twin(scan) == null && scan != "4C" || scan.StartsWith("E0") || !Layout.ByScan.TryGetValue(scan, out k)) return;
-            string id = Layout.Keys[k].Id; int i = Cfg.Rules.FindIndex(x => x.Key == id && Awake(x) && Fits(x.Mods)); if (i < 0 || HeldKeys().Count != 1) return;
+            string id = Layout.Keys[k].Id; int i = Cfg.Rules.FindIndex(x => x.Key == id && Awake(x) && Fits(x)); if (i < 0 || HeldKeys().Count != 1) return;
             bool caps, num = Engine.Num; if (sink != null) Native.Toggles(out caps, out num); if (!num || (HeldMods() & 4) != 0) RuleHit(i);
         }
         // Eine abgefangene Taste meldet Windows nur noch als Kuerzel, das normale Mitzaehlen erfaehrt nichts davon. Darum gilt das Kuerzel selbst als gedrueckt.
         public void Caught(int vk)
         {
-            string id = caught.Select(c => c.Split(' ')[1]).FirstOrDefault(c => KeyTools.Vk(c) == vk); if (id == null) return; string scan = KeyTools.Scan(id), twin = Twin(scan); int k; if (twin != null && Layout.ByScan.TryGetValue(twin, out k) && phys.Contains(k)) scan = twin; if (held.Add(scan)) { eaten.Add(scan); Send.Mask(); Chords(true, scan); }
+            string id = caught.Select(c => c.Split(' ')[1]).FirstOrDefault(c => KeyTools.Vk(c) == vk); if (id == null) return; string scan = KeyTools.Scan(id), twin = Twin(scan); int k; if (twin != null && Layout.ByScan.TryGetValue(twin, out k) && phys.Contains(k)) scan = twin; lone = null; if (held.Add(scan)) { eaten.Add(scan); Send.Mask(); Chords(true, scan); }
         }
         public Action<string> Did;                  // nur fuer den Selbsttest
         public void Run(KeyRule x)
@@ -462,7 +474,12 @@ namespace Cockpit
             if (r[1] == 0x78 && r[4] <= 1) TapReport(r[4] == 1);
             if (r[1] == 0x81 && r[4] > 0 && r[4] <= 100) { Engine.Battery = r[4]; Engine.Charging = r[3] == 1; }
         }
-        void SetWinLock(bool on) { lockAt = Environment.TickCount; Engine.WinLock = on; if (Cfg.Overlay && sink != null) Osd.Say(on ? "Windows-Taste gesperrt" : "Windows-Taste frei", on ? "#FF3040" : "#30E080"); }
+        void SetWinLock(bool on) { lockAt = Environment.TickCount; Engine.WinLock = on; WinTell(); }
+        // Kurz rot und ein Hinweis, auch wenn man die gesperrte Taste drueckt. Sonst bleibt sie in der normalen Farbe.
+        void WinTell()
+        {
+            bool on = Engine.WinLock; if (on) Engine.WinFlash(); string t = on ? "Windows locked" : "Windows unlocked"; if (!Cfg.Overlay) return; if (Shown != null) Shown(t); else if (sink != null) Osd.Say(t, on ? "#FF3040" : "#30E080");
+        }
         static void After(int ms, Action a) { var t = new Timer { Interval = ms }; t.Tick += (o, e) => { t.Stop(); t.Dispose(); a(); }; t.Start(); }
 
         public void Learn(Action<bool> done)

@@ -12,6 +12,7 @@ Eine kleine Windows-App für die ASUS ROG Strix Scope II 96 (deutsches Layout, p
 - Musiklicht, das auf Bass, Stimme, Snare und Drops reagiert. Leise Musik wird automatisch ausgeglichen, die Stärke ist von -5 bis +5 einstellbar
 - Farben aus dem Cover vom laufenden Song
 - Farben aus SignalRGB übernehmen und eigene Anzeigen darüberlegen
+- Zwei Lichter für den ganzen PC in SignalRGB: „HEX Lila“ (ruhig, tief) und „HEX Musik“ (im selben Takt wie die Tastatur)
 - Anzeigen für Caps, Num, Windows-Sperre, stummes Mikro und Lautstärke
 - Profile zum Durchschalten, Fn + Pfeile und Rad für Helligkeit
 - Eigene Tastenkombis mit bis zu 6 Tasten, zum Beispiel Alt + M + Q, auch ganz ohne Ctrl oder Alt: Aktionen, andere Tasten, Text oder Programme öffnen

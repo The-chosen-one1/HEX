@@ -12,7 +12,7 @@ namespace Cockpit
     public class KeyRule
     {
         public string Id { get; set; } public string Key { get; set; } public int Mods { get; set; } public string Kind { get; set; } public string Value { get; set; }
-        public int Repeat { get; set; } public bool Fast { get; set; } public int Gap { get; set; } public string Name { get; set; } public bool On { get; set; } public bool Game { get; set; } public bool Right { get; set; }     // Game: geht auch in Spielen, sonst greift der Spielblocker. Right: mit dem rechten Alt gewaehlt
+        public int Repeat { get; set; } public bool Fast { get; set; } public int Gap { get; set; } public string Name { get; set; } public bool On { get; set; } public bool Game { get; set; } public bool Right { get; set; } public int Sides { get; set; }     // Sides: hier zaehlt nur die rechte Taste (2 Ctrl, 4 Umschalt). Game: geht auch in Spielen, sonst greift der Spielblocker. Right: mit dem rechten Alt gewaehlt
         public KeyRule() { Id = Guid.NewGuid().ToString("N").Substring(0, 8); Key = ""; Kind = "aktion"; Value = ""; Name = ""; Repeat = 1; On = true; Game = true; }
         public KeyRule Copy() { return (KeyRule)MemberwiseClone(); }
     }
@@ -38,19 +38,23 @@ namespace Cockpit
             {"LShift","Umschalt"},{"RShift","Umschalt rechts"},{"LCtrl","Ctrl"},{"RCtrl","Ctrl rechts"},{"LAlt","Alt"},{"AltGr","Alt Gr"},{"NEnter","Num Enter"},{"Num","Num"} };
         public static string Name(string id) { string n; if (Names.TryGetValue(id, out n)) return n; return id.Length == 2 && id[0] == 'N' ? "Num " + id[1] : id; }
         public static string Combo(string ids) { return string.Join(" + ", ids.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Select(Name)); }
-        public static string Trigger(KeyRule r) { return string.Join(" + ", ModNames.Where(m => (r.Mods & int.Parse(m[0])) != 0).Select(m => m[1]).Concat(r.Key == "" ? new[] { "…" } : Keys(r.Key).Select(Name))); }
+        public static string Trigger(KeyRule r) { return string.Join(" + ", ModNames.Where(m => (r.Mods & int.Parse(m[0])) != 0).Select(m => m[1] + ((r.Sides & int.Parse(m[0])) != 0 ? " rechts" : "")).Concat(Lone(r) ? new string[0] : r.Key == "" ? new[] { "…" } : Keys(r.Key).Select(Name))); }
 
         // Key kann mehrere Tasten enthalten, zum Beispiel "M Q" fuer Alt + M + Q
         public static string[] Keys(string key) { return (key ?? "").Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries); }
-        public static bool Same(KeyRule r, string key, int mods) { return r.Mods == mods && Keys(r.Key).OrderBy(x => x).SequenceEqual(Keys(key).OrderBy(x => x)); }
+        // Ctrl rechts oder Umschalt rechts ganz allein: zaehlt als kurzes Antippen
+        public static bool Lone(KeyRule r) { return Lone(r.Key, r.Mods, r.Sides); }
+        static bool Lone(string key, int mods, int sides) { return string.IsNullOrEmpty(key) && sides == mods && (mods == 2 || mods == 4); }
+        public static bool Ready(KeyRule r) { return r.Key != "" || Lone(r); }
+        public static bool Same(KeyRule r, string key, int mods, int sides) { return r.Mods == mods && r.Sides == sides && Keys(r.Key).OrderBy(x => x).SequenceEqual(Keys(key).OrderBy(x => x)); }
         static int ModBit(string id) { return id == "LAlt" ? 1 : id == "LCtrl" || id == "RCtrl" ? 2 : id == "AltGr" ? 1 : id == "LShift" || id == "RShift" ? 4 : id == "Win" ? 8 : 0; }
         // Das rechte Alt meldet Windows als Ctrl + Alt. Fuer den Nutzer steht auf der Taste Alt, also zaehlt es als Alt.
         const int Most = 6;     // so viele normale Tasten gehen in eine Kombi
-        public static void Set(KeyRule r, string combo) { r.Mods = 0; r.Key = ""; var l = Keys(combo); r.Right = l.Contains("AltGr"); foreach (var id in l) if (IsMod(id)) { if (!(r.Right && id == "LCtrl")) r.Mods |= ModBit(id); } else if (Keys(r.Key).Length < Most) r.Key = (r.Key + " " + id).Trim(); }
+        public static void Set(KeyRule r, string combo) { r.Mods = 0; r.Key = ""; var l = Keys(combo); r.Right = l.Contains("AltGr"); r.Sides = (l.Contains("RCtrl") && (r.Right || !l.Contains("LCtrl")) ? 2 : 0) | (l.Contains("RShift") && !l.Contains("LShift") ? 4 : 0); foreach (var id in l) if (IsMod(id)) { if (!(r.Right && id == "LCtrl")) r.Mods |= ModBit(id); } else if (Keys(r.Key).Length < Most) r.Key = (r.Key + " " + id).Trim(); }
         // Klick im Bild: Taste kommt dazu, nochmal klicken nimmt sie wieder weg
         public static void Toggle(KeyRule r, string id)
         {
-            if (IsMod(id)) { int b = ModBit(id); if (b == 1) r.Right = id == "AltGr" && (r.Mods & 1) == 0; r.Mods = (r.Mods & b) == b ? r.Mods & ~b : r.Mods | b; return; }
+            if (IsMod(id)) { int b = ModBit(id); if (b == 1) r.Right = id == "AltGr" && (r.Mods & 1) == 0; if ((b & 6) != 0) { int side = id[0] == 'R' ? b : 0; if ((r.Mods & b) != 0 && (r.Sides & b) != side) { r.Sides ^= b; return; } r.Sides = r.Sides & ~b | ((r.Mods & b) != 0 ? 0 : side); } r.Mods = (r.Mods & b) == b ? r.Mods & ~b : r.Mods | b; return; }
             var l = Keys(r.Key).ToList(); if (!l.Remove(id)) { if (l.Count == Most) l.RemoveAt(Most - 1); l.Add(id); } r.Key = string.Join(" ", l);
         }
         public static int ModOfScan(string s) { return s == "38" ? 1 : s == "1D" || s == "E01D" ? 2 : s == "E038" ? 3 : s == "2A" || s == "36" ? 4 : s == "E05B" || s == "E05C" ? 8 : 0; }
@@ -58,8 +62,10 @@ namespace Cockpit
         // Allein belegen darf man nur Tasten, die beim Schreiben nicht fehlen
         static readonly HashSet<string> Solo = new HashSet<string>("F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 Ins Del PgUp PgDn ^ # <".Split(' '));
         const string OnAltGr = " Q E M 2 3 7 8 9 0 ß + < ";
-        public static string Problem(string key, int mods)
+        public static string Problem(KeyRule r) { return Problem(r.Key, r.Mods, r.Sides); }
+        public static string Problem(string key, int mods, int sides = 0)
         {
+            if (Lone(key, mods, sides)) return null;
             var l = Keys(key); if (l.Length == 0) return mods == 0 ? "Es fehlt noch die Kombi." : "Es fehlt noch eine normale Taste dazu, zum Beispiel " + Trigger(new KeyRule { Mods = mods, Key = "M" }) + ".";
             foreach (var k in l)
             {

@@ -1,0 +1,60 @@
+<head>
+  <title>HEX Musik</title>
+  <meta description="Tiefes Lila, das mit deiner Musik geht, im selben Takt wie HEX auf der Tastatur. Ohne HEX hört es auf den Ton vom PC." />
+  <meta publisher="HEX" />
+
+  <meta property="staerke" label="Intensität" tooltip="Wie hell das ganze Licht leuchtet." type="number" min="5" max="100" default="55" />
+  <meta property="musik" label="Stärke der Musik" tooltip="0 = nur ruhiges Lila, 100 = pumpt richtig: dunkel in den Pausen, hell auf den Schlag." type="number" min="0" max="100" default="60" />
+</head>
+
+<body style="margin: 0; padding: 0; background: #000;">
+  <canvas id="exCanvas" width="320" height="200"></canvas>
+</body>
+
+<script>
+  // Vorschau im Browser
+  if (window.staerke === undefined) window.staerke = 55;
+  if (window.musik === undefined) window.musik = 60;
+
+  const ctx = document.getElementById("exCanvas").getContext("2d"), W = 32;
+  const zahl = (v, n) => isNaN(Number(v)) ? n : Math.max(0, Math.min(100, Number(v))) / 100;
+  const klein = document.createElement("canvas"); klein.width = W; klein.height = 1; const k2 = klein.getContext("2d");
+
+  // HEX rechnet das Licht und gibt es als winziges Bild her, etwa 30 Mal pro Sekunde. Zwei Bilder wechseln sich ab, damit nichts flackert.
+  const paar = [new Image(), new Image()]; let bild = null, zeit = 0, frei = 0, nr = 0, offen = false, gefragt = 0;
+  for (const b of paar) {
+    b.onload = () => { bild = b; zeit = Date.now(); offen = false; frei = gefragt + 30; };
+    b.onerror = () => { offen = false; frei = Date.now() + (Date.now() - zeit < 2000 ? 100 : 2000); };
+  }
+  function fragen(jetzt) {
+    if (offen && jetzt - gefragt < 3000 || jetzt < frei) return;
+    const b = paar[0] === bild ? paar[1] : paar[0]; offen = true; gefragt = jetzt; b.src = "http://127.0.0.1:51297/hex.png?m=" + Math.round(zahl(musik, 0.6) * 100) + "&n=" + (nr = (nr + 1) % 100000);
+  }
+
+  // Ersatz ohne HEX: dieselbe Rechnung wie das Musiklicht "Puls". Dunkles Lila bleibt an, die Musik schiebt Violett aus der Mitte nach außen.
+  const grund = [67, 0, 140], heiss = [[148, 0, 255], [200, 0, 216], [124, 0, 255]];
+  const mix = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
+  let pegel = 0, spitze = 1, laut = 0, davor = Date.now();
+  function hoeren(dt) {
+    let bass = 0;
+    if (window.engine && engine.audio && engine.audio.freq) { const f = new Int8Array(engine.audio.freq); for (let i = 0; i < 12; i++) bass += Math.abs(f[i] || 0) / 12; }
+    spitze = Math.max(bass, spitze * Math.exp(-dt / 6)); const ziel = spitze > 1 ? bass / spitze : 0;
+    pegel += (ziel - pegel) * (1 - Math.exp(-dt / (ziel > pegel ? 0.03 : 0.15)));
+  }
+  function ersatz(dt) {
+    const w = zahl(musik, 0.6); laut = Math.max(pegel, laut * Math.exp(-dt / 2)); const kraft = 1 - 0.85 * w * Math.min(1, laut * 3) * (1 - pegel);
+    for (let x = 0; x < W; x++) {
+      const d = Math.abs((x + 0.5) / W - 0.5) * 2, t = Math.min(1.999, d * 2), i = Math.floor(t), an = Math.max(0, Math.min(1, (pegel * 1.1 - d) * 6));
+      k2.fillStyle = "rgb(" + mix([0, 0, 0], mix(grund, mix(heiss[i], heiss[i + 1], t - i), an * Math.min(1, w * 1.6)), kraft).join(",") + ")"; k2.fillRect(x, 0, 1, 1);
+    }
+  }
+
+  function draw() {
+    const jetzt = Date.now(), dt = Math.min(0.1, (jetzt - davor) / 1000), live = bild && jetzt - zeit < 2000; davor = jetzt; fragen(jetzt);
+    if (!live) { hoeren(dt); ersatz(dt); }
+    ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true; ctx.drawImage(live ? bild : klein, 0, 0, 320, 200);
+    ctx.globalAlpha = 1 - zahl(staerke, 0.55); ctx.fillStyle = "#000"; ctx.fillRect(0, 0, 320, 200);
+    window.requestAnimationFrame(draw);
+  }
+  window.requestAnimationFrame(draw);
+</script>

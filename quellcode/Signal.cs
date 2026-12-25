@@ -80,10 +80,17 @@ namespace Cockpit
         // 1.1.0 unterscheidet sich nur im angezeigten Namen. Der wird still getauscht, wenn SignalRGB gerade aus ist. Ordner und Kennung bleiben, sonst waere das Feld dort weg.
         public static string Shown { get { try { string f = Path.Combine(Folder, "Tastatur-Cockpit.js"); return File.Exists(f) && File.ReadAllText(f).Contains("setName(\"Tastatur-Cockpit\")") ? "Tastatur-Cockpit" : "HEX"; } catch (IOException) { return "HEX"; } } }
         public static void Rename() { if (Shown != "HEX" && Installed && !Running) Install(); }
+        // Zwei Effekte fuer die uebrigen Geraete im PC, je mit Bild fuer die Kachel. Neue kennt SignalRGB ab seinem naechsten Start.
+        public static void Effects(bool add)
+        {
+            string d = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), @"WhirlwindFX\Effects"); if (!add && !File.Exists(Path.Combine(d, "HEX Lila.html"))) return; Directory.CreateDirectory(d);
+            foreach (var n in new[] { "HEX Lila", "HEX Musik" }) foreach (var end in new[] { ".html", ".png" })
+                using (var r = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream(n + end)) { var b = new byte[r.Length]; r.Read(b, 0, b.Length); string f = Path.Combine(d, n + end); if (!File.Exists(f) || !File.ReadAllBytes(f).SequenceEqual(b)) File.WriteAllBytes(f, b); }
+        }
         const string Version = "1.1.1";
         public static void Install()
         {
-            Directory.CreateDirectory(Folder); File.WriteAllText(Path.Combine(Folder, "Tastatur-Cockpit.qml"), Qml.Replace("\r\n", "\n")); File.WriteAllText(Path.Combine(Folder, "Tastatur-Cockpit.js"), Script());
+            Directory.CreateDirectory(Folder); File.WriteAllText(Path.Combine(Folder, "Tastatur-Cockpit.qml"), Qml.Replace("\r\n", "\n")); File.WriteAllText(Path.Combine(Folder, "Tastatur-Cockpit.js"), Script()); Effects(true);
         }
 
         // SignalRGB benennt Tasten nach der englischen Tastatur, danach richten sich manche Effekte
@@ -192,5 +199,60 @@ class CockpitController {
 	}
 }
 ";
+    }
+
+    // Gibt das Musik-Licht an den SignalRGB-Effekt "HEX Musik" weiter, damit der ganze PC im selben Takt leuchtet wie die Tastatur.
+    // Effekte sind kleine Webseiten in SignalRGB. Daten duerfen sie nicht abholen, Bilder schon. Also gibt es hier nur ein Bild mit 32 x 8 Punkten.
+    // Nur auf diesem PC erreichbar, und nur SignalRGB bekommt eine Antwort.
+    public class Mirror
+    {
+        public const int W = 32, H = 8; public int Port = 51297; TcpListener door; volatile bool stop; volatile byte[] pic; public volatile int Power = 60; int asked = Environment.TickCount - 100000;
+        public bool On { get { return unchecked(Environment.TickCount - asked) < 3000; } }     // nur rechnen, solange jemand zuschaut
+        public void Show(byte[] p) { pic = p; }
+        public void Start() { if (Program.Probe == null && Port == 51297) try { SignalBridge.Effects(false); } catch (Exception) { } new Thread(Loop, 256 * 1024) { IsBackground = true, Name = "PC-Licht" }.Start(); }
+        public void Stop() { stop = true; var d = door; if (d != null) d.Stop(); }
+        void Loop()
+        {
+            var on = new List<Socket>(); var b = new byte[4096];
+            while (!stop)
+            {
+                try
+                {
+                    if (door == null) { var d = new TcpListener(IPAddress.Loopback, Port); d.Start(4); door = d; }
+                    var look = new List<Socket>(on); look.Add(door.Server); Socket.Select(look, null, null, 1000000); if (stop) break;
+                    foreach (var s in look)
+                    {
+                        if (s == door.Server) { var n = door.AcceptSocket(); n.SendTimeout = 300; n.ReceiveTimeout = 300; n.NoDelay = true; n.SendBufferSize = 8192; on.Add(n); if (on.Count > 6) { on[0].Close(); on.RemoveAt(0); } continue; }
+                        bool ok = false; try { int n = s.Receive(b); if (n > 0) { var a = Answer(Encoding.ASCII.GetString(b, 0, n)); if (a != null) { s.Send(a); ok = true; } } } catch (Exception) { }
+                        if (!ok) { s.Close(); on.Remove(s); }
+                    }
+                }
+                catch (Exception) { if (stop) break; foreach (var s in on) s.Close(); on.Clear(); if (door != null) { door.Stop(); door = null; } Thread.Sleep(2000); }     // Anschluss noch vom alten HEX belegt: gleich nochmal
+            }
+            foreach (var s in on) s.Close();
+        }
+        // null = Verbindung zu
+        public byte[] Answer(string ask)
+        {
+            if (!ask.StartsWith("GET /hex.png") || ask.IndexOf("SignalRgb", StringComparison.Ordinal) < 0 || ask.IndexOf("\r\nHost: 127.0.0.1:", StringComparison.OrdinalIgnoreCase) < 0) return null;
+            asked = Environment.TickCount; int w = ask.IndexOf("?m=", StringComparison.Ordinal), v = 0; if (w > 0 && w < 20) { for (w += 3; w < ask.Length && char.IsDigit(ask[w]) && v < 100; w++) v = v * 10 + ask[w] - '0'; Power = Math.Min(100, v); }
+            var p = pic; var body = p == null ? new byte[0] : Png(p);
+            var head = Encoding.ASCII.GetBytes("HTTP/1.1 " + (p == null ? "404 Not Found" : "200 OK") + "\r\nContent-Type: image/png\r\nCache-Control: no-store\r\nContent-Length: " + body.Length + "\r\nConnection: keep-alive\r\n\r\n"); return head.Concat(body).ToArray();
+        }
+        // Ein PNG ohne Verkleinern, das spart eine ganze Bild-Bibliothek im Speicher
+        static uint[] table;
+        public static byte[] Png(byte[] p)
+        {
+            var o = new List<byte>(1000) { 0x89, 0x50, 0x4E, 0x47, 13, 10, 26, 10 }; Part(o, "IHDR", new byte[] { 0, 0, 0, W, 0, 0, 0, H, 8, 2, 0, 0, 0 });
+            int raw = H * (W * 3 + 1); var d = new List<byte>(raw + 11) { 0x78, 1, 1, (byte)raw, (byte)(raw >> 8), (byte)~raw, (byte)(~raw >> 8) }; uint a = 1, c = 0;
+            for (int y = 0; y < H; y++) for (int x = -1; x < W * 3; x++) { byte v = x < 0 ? (byte)0 : p[y * W * 3 + x]; d.Add(v); a = (a + v) % 65521; c = (c + a) % 65521; }
+            Four(d, c << 16 | a); Part(o, "IDAT", d.ToArray()); Part(o, "IEND", new byte[0]); return o.ToArray();
+        }
+        static void Four(List<byte> o, uint v) { o.Add((byte)(v >> 24)); o.Add((byte)(v >> 16)); o.Add((byte)(v >> 8)); o.Add((byte)v); }
+        static void Part(List<byte> o, string name, byte[] d)
+        {
+            if (table == null) { var t = new uint[256]; for (uint i = 0; i < 256; i++) { uint v = i; for (int k = 0; k < 8; k++) v = (v & 1) != 0 ? 0xEDB88320 ^ v >> 1 : v >> 1; t[i] = v; } table = t; }
+            Four(o, (uint)d.Length); int from = o.Count; o.AddRange(Encoding.ASCII.GetBytes(name)); o.AddRange(d); uint z = 0xFFFFFFFF; for (int i = from; i < o.Count; i++) z = table[(z ^ o[i]) & 255] ^ z >> 8; Four(o, ~z);
+        }
     }
 }

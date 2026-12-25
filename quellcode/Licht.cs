@@ -160,7 +160,7 @@ namespace Cockpit
             if (c.Stand < 6) { foreach (var p in c.Profiles) if (p.Id == "musik2" && p.MusicStyle == "Show") p.MusicStyle = "Live"; c.Stand = 6; }
             if (c.Sets == null) c.Sets = new List<LightSet>(); foreach (var s in c.Sets) if (s.Items == null) s.Items = new List<string>();
             if (c.Stand < 7) { bool known = c.Profiles.Any(p => p.Id == "langsam"); c.Sets.Add(new LightSet { Id = "main", Name = "Main", Items = new List<string> { "musik", "signal", "langsam" }.Where(i => c.Profiles.Any(p => p.Id == i)).ToList() }); if (old && known) c.SetId = "main"; c.Stand = 7; }
-            if (c.Rules == null) c.Rules = new List<KeyRule>(); c.Rules.RemoveAll(x => x == null || KeyTools.Keys(x.Key).Any(k => !Layout.ById.ContainsKey(k)) || KeyTools.Keys(x.Key).Length == 0 && x.Kind != "makro"); if (c.Stand < 8) { if (had < 8) foreach (var x in c.Rules) { x.Game = true; if (KeyTools.Keys(x.Key).Length > 1 && (x.Mods & 3) == 3) { x.Mods &= ~2; x.Right = true; } } c.Stand = 8; } if (c.Off == null) c.Off = new List<string>(); foreach (var x in c.Rules) if (x.Key == null) x.Key = "";
+            if (c.Rules == null) c.Rules = new List<KeyRule>(); c.Rules.RemoveAll(x => x == null || KeyTools.Keys(x.Key).Any(k => !Layout.ById.ContainsKey(k)) || KeyTools.Keys(x.Key).Length == 0 && !KeyTools.Lone(x) && x.Kind != "makro"); if (c.Stand < 8) { if (had < 8) foreach (var x in c.Rules) { x.Game = true; if (KeyTools.Keys(x.Key).Length > 1 && (x.Mods & 3) == 3) { x.Mods &= ~2; x.Right = true; } } c.Stand = 8; } if (c.Off == null) c.Off = new List<string>(); foreach (var x in c.Rules) if (x.Key == null) x.Key = "";
             if (c.MicCombo == null || c.MicCombo.All(x => KeyTools.ModOfScan(x) != 0)) c.MicCombo = new List<string> { "E05B", "38", "32" };   // Win + Alt + M
             foreach (var p in c.Profiles) { if (p.Paint == null) p.Paint = new Dictionary<string, string>(); if (p.Colors == null || p.Colors.Count == 0) p.Colors = new List<string> { "#9000FF" }; }
             return c;
@@ -252,6 +252,7 @@ namespace Cockpit
         // Sofort reagieren und das Bild kurz immer wieder schicken, falls die Tastatur selbst etwas umschaltet
         public void Nudge() { resendUntil = Now + 0.4; wake.Set(); }
         double holdUntil = -1; public void Hold(double seconds) { holdUntil = Now + seconds; wake.Set(); }     // kurz nichts schicken, damit man den eingebauten Effekt sieht
+        int winAt = Environment.TickCount - 100000; public void WinFlash() { winAt = Environment.TickCount; Nudge(); }     // gesperrte Windows-Taste leuchtet nur kurz auf
         double tapShow = -1; public void TapChanged() { tapShow = Now + 2; Nudge(); }     // kurz A und D zeigen: an in Wunschfarbe, aus in Rot
         public volatile string AutoProfileId;            // von der Spiele-Erkennung
         public volatile int Battery = -1; public volatile bool Charging;
@@ -260,7 +261,7 @@ namespace Cockpit
         volatile string[] show; double showUntil; double capsTest, micTest, soundTest, volTest, winTest, tapTest;
         readonly Stopwatch clock = Stopwatch.StartNew();
         readonly Dictionary<string, Rgb> parsed = new Dictionary<string, Rgb>();
-        Thread thread; volatile bool stop; double phase; public readonly MusicListener Music = new MusicListener(); public readonly MusicFrame Sound = new MusicFrame(); public readonly SignalBridge Signal = new SignalBridge(); public readonly CoverReader Cover = new CoverReader(); string phaseOf; Rgb[] coverNow;
+        Thread thread; volatile bool stop; double phase; public readonly MusicListener Music = new MusicListener(); public readonly MusicFrame Sound = new MusicFrame(); public readonly SignalBridge Signal = new SignalBridge(); public readonly Mirror Mirror = new Mirror(); public readonly CoverReader Cover = new CoverReader(); string phaseOf; Rgb[] coverNow;
 
         public Engine(Config c, AudioWatcher a, bool offline) { Cfg = c; Audio = a; Offline = offline; Device.Stored = () => Cfg.Stored; Music.Source = () => Cfg.MusicSource; Cover.Prefer = () => Cfg.MusicSource ?? "auto"; }
         public double Now { get { return clock.Elapsed.TotalSeconds; } }
@@ -270,10 +271,10 @@ namespace Cockpit
             get { string id = AutoProfileId; if (id != null) { var p = Cfg.Profiles.FirstOrDefault(x => x.Id == id); if (p != null) return p; } return Cfg.Active; }
         }
 
-        public void Start() { thread = new Thread(Loop) { IsBackground = true, Name = "Licht", Priority = ThreadPriority.BelowNormal }; thread.Start(); Music.Start(); Signal.Start(); Cover.Start(); }
+        public void Start() { thread = new Thread(Loop) { IsBackground = true, Name = "Licht", Priority = ThreadPriority.BelowNormal }; thread.Start(); Music.Start(); Signal.Start(); Cover.Start(); if (!Offline) Mirror.Start(); }
         bool release = true;
         // Bei der Uebergabe an den anderen Kern bleibt das letzte Bild einfach stehen
-        public void Stop(bool giveBack = true) { release = giveBack; stop = true; Music.Stop(); Signal.Stop(); Cover.Stop(); if (thread != null) thread.Join(1500); }
+        public void Stop(bool giveBack = true) { release = giveBack; stop = true; Music.Stop(); Signal.Stop(); Cover.Stop(); Mirror.Stop(); if (thread != null) thread.Join(1500); }
 
         public void KeyDown(int key) { pressed[key] = Now; }
         public void ShowKeys(string[] ids, double seconds) { showUntil = Now + seconds; show = ids; }
@@ -330,7 +331,7 @@ namespace Cockpit
 
             bool mic = (Cfg.MicOn && Audio.MicMuted) || now < micTest;
             if (mic && Cfg.MicStyle == "Alles") for (int i = 0; i < outp.Length; i++) outp[i] = new Rgb(255, 0, 0).Scale(bright);
-            if ((Cfg.WinLockOn && WinLock) || now < winTest) mark("Win", Cfg.WinLockColor);
+            if (Cfg.WinLockOn && WinLock && unchecked(Environment.TickCount - winAt) < 1500 || now < winTest) mark("Win", Cfg.WinLockColor);
             if (now < tapShow && (Cfg.TapOn || Cfg.TapFlash) || now < tapTest || Cfg.TapOn && Cfg.Tap == 1) { string tc = Cfg.Tap == 1 || now < tapTest ? Cfg.TapColor : "#FF2020"; mark("A", tc); mark("D", tc); }
             if (Cfg.NumOn && Num) mark("Num", Cfg.NumColor);
             if ((Cfg.CapsOn && Caps) || now < capsTest)
@@ -361,6 +362,20 @@ namespace Cockpit
             return outp;
         }
 
+        // Das Musik-Licht fuer den ganzen PC, als kleines Bild fuer den SignalRGB-Effekt "HEX Musik". Art und Tempo wie im Musik-Profil, die Farben tiefer:
+        // Gruen und viel Rot lassen Lila an den hellen LEDs im PC ausgewaschen aussehen.
+        static readonly Rgb[] Deep = { Rgb.Parse("#6000C8"), Rgb.Parse("#9400FF"), Rgb.Parse("#C800D8"), Rgb.Parse("#7C00FF") };
+        double loud, loudAt;
+        public byte[] Picture(double at)
+        {
+            var p = Cfg.Profiles.FirstOrDefault(x => x.Id == "musik") ?? Cfg.Profiles.FirstOrDefault(x => x.Effect == "Musik") ?? new Profile { Effect = "Musik", MusicStyle = "Puls" };
+            // Staerke 0: nur ruhiges Lila. Je hoeher, desto dunkler sind die Pausen und desto weiter schlaegt es aus. Ohne Musik bleibt es ruhig an.
+            double w = Mirror.Power / 100.0, level = Math.Max(0, Math.Min(1, Sound.Level)); loud = Math.Max(level, loud * Math.Exp(-Math.Max(0, Math.Min(1, at - loudAt)) / 2)); loudAt = at;
+            double gain = 1 - 0.85 * w * Math.Min(1, loud * 3) * (1 - level), mix = Math.Min(1, w * 1.6); var calm = Deep[0].Scale(0.7); var b = new byte[Mirror.W * Mirror.H * 3]; int k = 0;
+            for (int y = 0; y < Mirror.H; y++) for (int x = 0; x < Mirror.W; x++) { var q = Rgb.Mix(calm, Effects.At(p, Deep, at * Effects.Rate(p.Speed), Sound, (x + 0.5) / Mirror.W, (y + 0.5) / Mirror.H), mix).Scale(gain); b[k++] = q.R; b[k++] = q.G; b[k++] = q.B; }
+            return b;
+        }
+
         void Loop()
         {
             double last = Now, lastSend = -10, lastTry = -10, lastSlow = -100, lastTidy = 0; Rgb[] sent = null; bool active = false;
@@ -371,12 +386,12 @@ namespace Cockpit
                 {
                     if (now - lastTidy > 4) { lastTidy = now; GC.Collect(0); }     // viele kleine Bilder: oft kurz aufraeumen statt Speicher sammeln
                     if (now - lastSlow > 8) { lastSlow = now; SignalActive = SignalControlsKeyboard(); }
-                    Music.Want = Cfg.LightOn && Current.Effect == "Musik"; if (Music.Want) Sound.Take(Music.Now, dt, Cfg.MusicPower);
+                    bool pc = Mirror.On; Music.Want = Cfg.LightOn && Current.Effect == "Musik" || pc; if (Music.Want) Sound.Take(Music.Now, dt, Cfg.MusicPower);
                     Cover.Want = Cfg.LightOn && Current.Cover;
                     Signal.Want = Cfg.LightOn && Current.Effect == "SignalRGB";
                     var f = Render(now, dt);
                     if (Cfg.IdleMinutes > 0 && Native.IdleSeconds() > Cfg.IdleMinutes * 60) f = new Rgb[f.Length];
-                    Frame = f;
+                    Frame = f; if (pc) Mirror.Show(Picture(now));
 
                     bool want = Cfg.LightOn && !Offline && (!SignalActive || Cfg.IgnoreSignal);
                     if (want && !Device.Connected && now - lastTry > 2) { lastTry = now; Device.Open(); sent = null; }

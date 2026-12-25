@@ -34,26 +34,26 @@ namespace Cockpit
         }
         public void PickDone() { string p = toPage ?? Page; toPage = null; picked = false; Go(p); }
         // Eine Kombi kann nur eins. Ein Makro, das vorher drauf lag, bleibt und hat dann keine mehr.
-        static List<KeyRule> Free(List<KeyRule> all, KeyRule keep, string key, int mods)
+        static List<KeyRule> Free(List<KeyRule> all, KeyRule keep)
         {
-            var l = new List<KeyRule>(); foreach (var r in all) { if (r.Id == keep.Id || !KeyTools.Same(r, key, mods)) { l.Add(r); continue; } if (r.Kind != "makro") continue; var c = r.Copy(); c.Key = ""; c.Mods = 0; l.Add(c); } return l;
+            var l = new List<KeyRule>(); foreach (var r in all) { if (r.Id == keep.Id || !KeyTools.Same(r, keep.Key, keep.Mods, keep.Sides)) { l.Add(r); continue; } if (r.Kind != "makro") continue; var c = r.Copy(); c.Key = ""; c.Mods = c.Sides = 0; l.Add(c); } return l;
         }
-        KeyRule Clash(KeyRule d) { return d.Key == "" ? null : cfg.Rules.FirstOrDefault(r => r.Id != d.Id && KeyTools.Same(r, d.Key, d.Mods)); }
-        void Claim(KeyRule m, string key, int mods)
+        KeyRule Clash(KeyRule d) { return !KeyTools.Ready(d) ? null : cfg.Rules.FirstOrDefault(r => r.Id != d.Id && KeyTools.Same(r, d.Key, d.Mods, d.Sides)); }
+        void Claim(KeyRule m, string key, int mods, int sides)
         {
-            m.Key = key; m.Mods = mods; var hit = Clash(m); undo = null; if (hit != null) { undo = cfg.Rules.Select(r => r.Copy()).ToList(); said = "Ersetzt: " + KeyTools.Describe(hit); }
-            cfg.Rules = Free(cfg.Rules, m, key, mods); app.Save(); app.ApplyRules();
+            m.Key = key; m.Mods = mods; m.Sides = sides; var hit = Clash(m); undo = null; if (hit != null) { undo = cfg.Rules.Select(r => r.Copy()).ToList(); said = "Ersetzt: " + KeyTools.Describe(hit); }
+            cfg.Rules = Free(cfg.Rules, m); app.Save(); app.ApplyRules();
         }
         HashSet<int> MarkedKeys()
         {
-            var one = Page == "Makros" ? macro : draft; var ids = one != null ? KeyTools.Keys(one.Key).Concat(KeyTools.ModNames.Where(m => (one.Mods & int.Parse(m[0])) != 0).Select(m => m[2] == "LAlt" && one.Right ? "AltGr" : m[2])) : Page == "Makros" ? new string[0] : cfg.Rules.Where(r => r.On).SelectMany(r => KeyTools.Keys(r.Key));
+            var one = Page == "Makros" ? macro : draft; var ids = one != null ? KeyTools.Keys(one.Key).Concat(KeyTools.ModNames.Where(m => (one.Mods & int.Parse(m[0])) != 0).Select(m => m[2] == "LAlt" && one.Right ? "AltGr" : (one.Sides & int.Parse(m[0])) != 0 ? "R" + m[2].Substring(1) : m[2])) : Page == "Makros" ? new string[0] : cfg.Rules.Where(r => r.On).SelectMany(r => KeyTools.Keys(r.Key));
             return new HashSet<int>(ids.Where(Layout.ById.ContainsKey).Select(x => Layout.ById[x]));
         }
         // Zeile fuer die Kombi: zeigen, druecken oder oben anklicken
         Border ComboRow(string title, KeyRule r, Action changed)
         {
             bool now = grab == "start"; var show = r.Key == "" && r.Mods == 0 ? (FrameworkElement)U.Txt(now ? "" : "Noch keine", 14, "Leise", false) : U.Caps(KeyTools.Trigger(r));
-            return U.Row(title, "!" + (now ? "Drück sie jetzt und lass los: eine Taste oder mehrere zusammen. Esc bricht ab." : "Damit löst du es aus. Drücken oder oben im Bild anklicken."), show, U.Btn(now ? "Ich höre zu …" : r.Key == "" ? "Kombi drücken" : "Andere Kombi", () => { if (now) { StopGrab(); Go(Page); } else GrabCombo("start", c => { if (c == "Esc") return; KeyTools.Set(r, c); changed(); }); }, now || r.Key == ""));
+            return U.Row(title, "!" + (now ? "Drück sie jetzt und lass los: eine Taste oder mehrere zusammen. Rechtes Shift und Ctrl gehen auch allein. Esc bricht ab." : "Damit löst du es aus. Drücken oder oben im Bild anklicken."), show, U.Btn(now ? "Ich höre zu …" : r.Key == "" ? "Kombi drücken" : "Andere Kombi", () => { if (now) { StopGrab(); Go(Page); } else GrabCombo("start", c => { if (c == "Esc") return; KeyTools.Set(r, c); changed(); }); }, now || r.Key == ""));
         }
         Border BlockRow(KeyRule r, Action changed)
         {
@@ -79,7 +79,7 @@ namespace Cockpit
         {
             if (draft != null) return EditPage();
             var s = U.Stack(Header("Leg auf eine Kombi, was du willst: Text schreiben, Programm öffnen, Musik steuern oder ein Makro.", U.Btn("Neue Kombi", () => { draft = new KeyRule(); Go("Tasten"); }, true))); UndoLine(s); var rows = new List<UIElement>();
-            foreach (var x in cfg.Rules.Where(r => r.Key != "" && !(r.Kind == "makro" && app.IsOff("Makros"))))
+            foreach (var x in cfg.Rules.Where(r => KeyTools.Ready(r) && !(r.Kind == "makro" && app.IsOff("Makros"))))
             {
                 var r = x; string bad = app.Refused.Contains(r.Id) ? "!Ein anderes Programm benutzt diese Kombi schon." : ""; var cap = U.Caps(KeyTools.Trigger(r)); cap.VerticalAlignment = VerticalAlignment.Center; cap.MinWidth = 200;
                 rows.Add(U.KeyRow(cap, KeyTools.Describe(r), bad, BlockIcon(r), M.Ghost(M.Edit, "Ändern", () => EditRule(r.Kind == "makro" ? r : r.Copy())), M.Ghost(M.Trash, "Löschen", () => Change(cfg.Rules.Where(z => z != r).ToList(), KeyTools.Trigger(r) + " ist wieder normal.")), U.Switch(r.On, v => { r.On = v; RulesChanged(); })));
@@ -87,8 +87,8 @@ namespace Cockpit
             if (rows.Count > 0) s.Children.Add(U.Panel(rows.ToArray())); else s.Children.Add(Lead("Noch nichts belegt. Klick auf „Neue Kombi“ oder oben auf eine Taste.")); return s;
         }
         static TextBlock Lead(string t) { var x = U.Txt(t, 15, "Leise", false); x.Margin = new Thickness(0, 2, 0, 16); return x; }
-        static bool Ready(KeyRule d) { return KeyTools.Problem(d.Key, d.Mods) == null && !KeyTools.Empty(d); }
-        List<KeyRule> WithDraft() { var d = draft; var l = Free(cfg.Rules, d, d.Key, d.Mods); int at = l.FindIndex(r => r.Id == d.Id); if (at >= 0) l[at] = d; else l.Add(d); draft = null; return l; }
+        static bool Ready(KeyRule d) { return KeyTools.Problem(d) == null && !KeyTools.Empty(d); }
+        List<KeyRule> WithDraft() { var d = draft; var l = Free(cfg.Rules, d); int at = l.FindIndex(r => r.Id == d.Id); if (at >= 0) l[at] = d; else l.Add(d); draft = null; return l; }
         void SaveDraft() { StopGrab(); var d = draft; Change(WithDraft(), "Gespeichert: " + KeyTools.Trigger(d)); }
         // Wer die Seite verlaesst, ohne auf Speichern zu klicken, verliert nichts
         void KeepDraft() { if (Page != "Tasten" || draft == null || !Ready(draft)) return; cfg.Rules = WithDraft(); app.Save(); app.ApplyRules(); }
@@ -100,17 +100,17 @@ namespace Cockpit
             yield return new Opt("Neues Makro", false, () => { var m = NewMacro(""); TakeKey(m, d); }, M.Plus, "Eigenes");
             foreach (var a in KeyTools.Actions) { string id = a[0]; yield return new Opt(a[1], d.Kind == "aktion" && d.Value == id, () => { d.Kind = "aktion"; d.Value = id; Go("Tasten"); }, ActIcons[id], a[2]); }
         }
-        void TakeKey(KeyRule m, KeyRule d) { macro = m; draft = null; bit = -1; Claim(m, d.Key, d.Mods); toPage = null; var u = undo; string t = said; Go("Makros"); if (u != null) { undo = u; said = t; Go("Makros"); } }
+        void TakeKey(KeyRule m, KeyRule d) { macro = m; draft = null; bit = -1; Claim(m, d.Key, d.Mods, d.Sides); toPage = null; var u = undo; string t = said; Go("Makros"); if (u != null) { undo = u; said = t; Go("Makros"); } }
 
         StackPanel EditPage()
         {
             var d = draft; var old = cfg.Rules.FirstOrDefault(r => r.Id == d.Id); bool own = d.Kind != "aktion"; Action leave = () => { StopGrab(); draft = null; Go("Tasten"); }; var s = U.Stack(Header("", M.Icon(M.Close, "Abbrechen", leave)));
-            string bad = KeyTools.Problem(d.Key, d.Mods); var clash = Clash(d); string title = own ? d.Kind == "text" ? "Text schreiben" : d.Kind == "start" ? "Etwas öffnen" : "Tasten drücken" : KeyTools.Empty(d) ? "Auswählen" : KeyTools.ActionName(d.Value);
+            string bad = KeyTools.Problem(d); var clash = Clash(d); string title = own ? d.Kind == "text" ? "Text schreiben" : d.Kind == "start" ? "Etwas öffnen" : "Tasten drücken" : KeyTools.Empty(d) ? "Auswählen" : KeyTools.ActionName(d.Value);
             var rows = new List<UIElement> { ComboRow("Deine Kombi", d, () => { }), U.Row("Was soll sie machen?", "", M.Drop(title, 290, () => ActionList(d), ActIcon(d), null, !own && KeyTools.Empty(d) && bad == null, true)) };
             if (own) rows.Add(U.Row(d.Kind == "text" ? "Welcher Text?" : d.Kind == "start" ? "Was öffnen?" : "Welche Tasten?", d.Kind == "text" ? "Schreib hier keine Passwörter rein. Der Text liegt lesbar in den Einstellungen." : d.Kind == "start" ? "Programm, Ordner oder Webseite, zum Beispiel https://www.twitch.tv" : "", KindBox(d))); rows.Add(BlockRow(d, () => { })); s.Children.Add(U.Panel(rows.ToArray()));
             if (bad != null && (d.Key != "" || d.Mods != 0)) s.Children.Add(Warn(bad)); else { if (KeyTools.Risk(d) != null) s.Children.Add(Warn(KeyTools.Risk(d))); if (clash != null) s.Children.Add(Warn("Beim Speichern ersetzt: " + KeyTools.Describe(clash))); }
             var note = U.Hint(""); note.Margin = new Thickness(4, 9, 0, 0); var save = U.Btn("Speichern", SaveDraft, true); var tryIt = TryButton(d, note); var row = U.Wrap(save, tryIt); if (old != null) row.Children.Add(M.Icon(M.Trash, "Löschen", () => { StopGrab(); draft = null; Change(cfg.Rules.Where(z => z != old).ToList(), KeyTools.Trigger(old) + " ist wieder normal."); })); row.Children.Add(note); s.Children.Add(row); string was = null;
-            onTick = () => { bool ok = Ready(d) && grab == ""; save.IsEnabled = ok; tryIt.IsEnabled = !KeyTools.Empty(d) && grab == ""; string t = grab != "" || ok ? "" : KeyTools.Problem(d.Key, d.Mods) != null ? "Es fehlt noch: eine passende Kombi" : "Es fehlt noch: was sie machen soll"; if (t != was) { was = t; note.Text = t; } }; onTick(); return s;
+            onTick = () => { bool ok = Ready(d) && grab == ""; save.IsEnabled = ok; tryIt.IsEnabled = !KeyTools.Empty(d) && grab == ""; string t = grab != "" || ok ? "" : KeyTools.Problem(d) != null ? "Es fehlt noch: eine passende Kombi" : "Es fehlt noch: was sie machen soll"; if (t != was) { was = t; note.Text = t; } }; onTick(); return s;
         }
         Button TryButton(KeyRule d, TextBlock note)
         {
@@ -144,7 +144,7 @@ namespace Cockpit
             if (macro == null) { s.Children.Add(Lead("Noch kein Makro. Leg oben rechts eins an.")); return s; }
             var list = new StackPanel { Margin = new Thickness(0, 0, 22, 0) }; foreach (var x in all)
             {
-                var r = x; bool on = r == macro; var name = U.Txt(MacroName(r), 14, "Text", on); if (on) macroLabel = name; name.TextWrapping = TextWrapping.NoWrap; name.TextTrimming = TextTrimming.CharacterEllipsis; var b = U.Btn("", () => { macro = r; bit = -1; Go("Makros"); }); b.Content = U.Stack(name, U.Hint((r.Key == "" ? "Noch keine Taste" : KeyTools.Trigger(r)) + (r.On ? "" : ", aus")));
+                var r = x; bool on = r == macro; var name = U.Txt(MacroName(r), 14, "Text", on); if (on) macroLabel = name; name.TextWrapping = TextWrapping.NoWrap; name.TextTrimming = TextTrimming.CharacterEllipsis; var b = U.Btn("", () => { macro = r; bit = -1; Go("Makros"); }); b.Content = U.Stack(name, U.Hint((!KeyTools.Ready(r) ? "Noch keine Taste" : KeyTools.Trigger(r)) + (r.On ? "" : ", aus")));
                 b.Background = on ? U.Res("Gewaehlt") : Brushes.Transparent; b.HorizontalContentAlignment = HorizontalAlignment.Stretch; b.Margin = new Thickness(0, 0, 0, 2); System.Windows.Automation.AutomationProperties.SetName(b, MacroName(r)); list.Children.Add(b);
             }
             var g = new Grid(); g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(222) }); g.ColumnDefinitions.Add(new ColumnDefinition()); g.Children.Add(list); var edit = new Border { BorderBrush = U.Res("Linie"), BorderThickness = new Thickness(1, 0, 0, 0), Padding = new Thickness(22, 0, 0, 0), Child = MacroEdit(macro) }; Grid.SetColumn(edit, 1); g.Children.Add(edit); s.Children.Add(g); return s;
@@ -185,10 +185,10 @@ namespace Cockpit
             }
 
             // 2. Womit startest du es?
-            st.Children.Add(StepHead(2, "Womit startest du es?", d.Key != "" && KeyTools.Problem(d.Key, d.Mods) == null)); var row = ComboRow("Taste oder Kombi", d, () => { app.Save(); app.ApplyRules(); }); row.BorderThickness = new Thickness(0); row.Padding = new Thickness(0, 4, 0, 6); st.Children.Add(row);
-            var clash = Clash(d); string bad = d.Key == "" && d.Mods == 0 ? null : KeyTools.Problem(d.Key, d.Mods) ?? (clash == null && app.Refused.Contains(d.Id) ? "Ein anderes Programm benutzt diese Kombi schon. Nimm eine andere." : null); if (bad != null) st.Children.Add(Warn(bad));
+            st.Children.Add(StepHead(2, "Womit startest du es?", KeyTools.Problem(d) == null)); var row = ComboRow("Taste oder Kombi", d, () => { app.Save(); app.ApplyRules(); }); row.BorderThickness = new Thickness(0); row.Padding = new Thickness(0, 4, 0, 6); st.Children.Add(row);
+            var clash = Clash(d); string bad = d.Key == "" && d.Mods == 0 ? null : KeyTools.Problem(d) ?? (clash == null && app.Refused.Contains(d.Id) ? "Ein anderes Programm benutzt diese Kombi schon. Nimm eine andere." : null); if (bad != null) st.Children.Add(Warn(bad));
             else if (KeyTools.Risk(d) != null) st.Children.Add(Warn(KeyTools.Risk(d)));
-            if (bad == null && clash != null) st.Children.Add(U.Wrap(Warn("Da liegt schon: " + KeyTools.Describe(clash)), Under(U.Btn("Ersetzen", () => { Claim(d, d.Key, d.Mods); Go("Makros"); }))));
+            if (bad == null && clash != null) st.Children.Add(U.Wrap(Warn("Da liegt schon: " + KeyTools.Describe(clash)), Under(U.Btn("Ersetzen", () => { Claim(d, d.Key, d.Mods, d.Sides); Go("Makros"); }))));
 
             // 3. Wie laeuft es?
             st.Children.Add(StepHead(3, "Wie läuft es ab?", true));

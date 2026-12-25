@@ -1,0 +1,466 @@
+﻿// Der Kern: Start, Symbol neben der Uhr, Tasten- und Spiele-Erkennung.
+// Zwei Betriebsarten: "Fenster" (mit Oberflaeche) und "still" (nur dieser Kern, ohne WPF, fast kein Speicher).
+// Beim Schliessen des Fensters uebernimmt ein frischer stiller Kern, beim Oeffnen uebernimmt das Fenster.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+using Timer = System.Windows.Forms.Timer;
+
+[assembly: AssemblyTitle("HEX")]
+[assembly: AssemblyProduct("HEX")]
+[assembly: AssemblyVersion("3.0.0.0")]
+
+namespace Cockpit
+{
+    static class Program
+    {
+        // Fuer Probelaeufe neben einem laufenden Cockpit: eigener Name, Fenster ausserhalb des Bildschirms
+        public static readonly string Probe = Environment.GetEnvironmentVariable("TASTATUR_COCKPIT_PROBE");
+        static readonly string Base = "TastaturCockpit" + Probe + ".";
+        static EventWaitHandle Ev(string n) { return new EventWaitHandle(false, EventResetMode.AutoReset, Base + n); }
+
+        [STAThread]
+        static int Main(string[] args)
+        {
+            if (args.Length > 0 && args[0] == "--selbsttest") return Test(args.Length > 1 ? args[1] : null);
+            bool still = args.Contains("--still"), take = args.Contains("--uebernahme");
+            var show = Ev("Zeigen"); var end = Ev("Ende"); var hand = Ev("Uebergabe");
+            bool alone; var one = new Mutex(false, Base + "Einmal", out alone);
+            bool got = Wait(one, 0);
+            if (args.Contains("--beenden")) { if (!got) end.Set(); return 0; }
+            if (!got)
+            {
+                Mutex m; bool windowOpen = Mutex.TryOpenExisting(Base + "Fenster", out m); if (m != null) m.Dispose();
+                if (still && !take) return 0;
+                if (!still && windowOpen) { show.Set(); return 0; }
+                if (!still) Preload();
+                hand.Set();
+                if (!Wait(one, 3000)) { end.Set(); if (!Wait(one, 6000)) return 1; }     // aeltere Version kennt die Uebergabe nicht
+            }
+            show.Reset(); end.Reset(); hand.Reset();
+            string home = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
+            try { File.Delete(Path.Combine(home, "HEX.alt.exe")); } catch (Exception) { }
+            AppDomain.CurrentDomain.UnhandledException += (o, e) => Log.Write("Absturz: " + e.ExceptionObject);
+            var app = new App { Quiet = still }; app.Init(Path.Combine(home, "daten"), args.Contains("--ohne-tastatur"));
+            app.Engine.WinLock = args.Contains("--winlock"); app.Begin(show, end, hand);
+            if (still) { Application.ThreadException += (o, e) => Log.Write("Fehler: " + e.Exception); app.Exit = Application.ExitThread; app.Slim(); Application.Run(); }
+            else using (new Mutex(true, Base + "Fenster")) RunWindow(app);
+            one.ReleaseMutex(); return 0;
+        }
+        static bool Wait(Mutex m, int ms) { try { return m.WaitOne(ms); } catch (AbandonedMutexException) { return true; } }
+
+        // Eigene Methoden, damit der stille Kern die Oberflaeche gar nicht erst laedt
+        [MethodImpl(MethodImplOptions.NoInlining)] static int Test(string dir) { return SelfTest.Run(dir); }
+        [MethodImpl(MethodImplOptions.NoInlining)] static void Preload() { U.Load(); }
+        [MethodImpl(MethodImplOptions.NoInlining)] static void RunWindow(App app) { MainWindow.Run(app); }
+    }
+
+    public class App
+    {
+        public Config Cfg; public AudioWatcher Audio; public Engine Engine; public readonly Osd Osd = new Osd(); public string WishFile;
+        public const string Name = "HEX";
+        public bool Quiet; public Action Exit;
+        // Hier haengt sich das Fenster ein
+        public Action Refresh, ShowWindow, KeysLost; public Action<int, bool> KeySeen; public Func<bool> InFront = () => false; public Action MicHit;
+
+        string cfgFile, lastAuto; NotifyIcon tray; Sink sink; Timer saveTimer, slow, learnTimer; bool quitting; int beat;
+        readonly HashSet<string> held = new HashSet<string>(); Action<bool> learning; HashSet<string> learnMax;
+        readonly KeyMatrix matrix = new KeyMatrix(); HashSet<int> phys = new HashSet<int>(); long micAt = -100000, winSeen = -100000, lockAt = -100000;
+
+        public void Init(string dir, bool offline)
+        {
+            Directory.CreateDirectory(dir); Log.File = Path.Combine(dir, "protokoll.txt");
+            try { if (File.Exists(Log.File) && new FileInfo(Log.File).Length > 500000) File.Delete(Log.File); } catch (IOException) { }
+            cfgFile = Path.Combine(dir, "einstellungen.json"); WishFile = Path.Combine(dir, "Wuensche.txt");
+            Cfg = Config.Load(cfgFile); Audio = new AudioWatcher { ChosenMics = () => Cfg.MicIds }; Engine = new Engine(Cfg, Audio, offline);
+        }
+
+        public void Begin(WaitHandle show, WaitHandle end, WaitHandle hand)
+        {
+            sink = new Sink(this); saveTimer = new Timer { Interval = 600 }; saveTimer.Tick += (o, e) => { saveTimer.Stop(); Cfg.Save(cfgFile); };
+            Audio.MicChanged += m => Post(() => { if (Cfg.Overlay) Osd.Say(m ? "Mikro stumm" : "Mikro an", m ? "#FF3040" : "#30E080"); }); Audio.Start();
+            ReadLocks(true); Engine.Start(); BuildTray(); ApplyHotkeys(); ReadBattery(null);
+            matrix.Changed += s => Post(() => Physical(s)); matrix.Status += r => Post(() => FromKeyboard(r)); matrix.Start(); if (Program.Probe == null) ThreadPool.QueueUserWorkItem(o => Rename());
+            slow = new Timer { Interval = 1000 }; slow.Tick += (o, e) => Slow(); slow.Start(); if (Program.Probe != null) { var t = new Timer { Interval = 3000 }; t.Tick += (o, e) => Log.Write("Probe: hoert " + Engine.Music.Hearing + ", Pegel " + Engine.Music.Now.Level.ToString("0.00") + ", Schläge " + Engine.Music.Now.Beats + ", Drops " + Engine.Music.Now.Drops + ", Cover " + (Engine.Cover.Colors == null ? "-" : string.Join(" ", Engine.Cover.Colors.Select(z => z.Hex))) + ", Bild " + Engine.Sound.Scene + ", Signal " + Engine.Signal.Count + " frisch " + Engine.Signal.Fresh + ", Balken " + string.Join(" ", Engine.Music.Now.Bands.Select(x => ((int)(x * 9)).ToString()))); t.Start(); }
+            ThreadPool.RegisterWaitForSingleObject(show, (o, t) => Post(Open), null, -1, false);
+            ThreadPool.RegisterWaitForSingleObject(end, (o, t) => Post(Quit), null, -1, true);
+            ThreadPool.RegisterWaitForSingleObject(hand, (o, t) => Post(() => Leave(false)), null, -1, true);
+        }
+        public void Post(Action a) { sink.Post(a); }
+        public void Save() { Cfg.Save(cfgFile); }
+        public void SaveSoon() { saveTimer.Stop(); saveTimer.Start(); }
+
+        // ---------- Fenster auf und zu ----------
+        void Open() { if (ShowWindow != null) ShowWindow(); else Launch(""); }
+        public void ToBackground() { Save(); HintTray(); Launch("--still --uebernahme"); }
+        void Launch(string a)
+        {
+            try { Process.Start(new ProcessStartInfo(Assembly.GetExecutingAssembly().Location, a + (Engine.WinLock ? " --winlock" : "") + (Engine.Offline ? " --ohne-tastatur" : "")) { UseShellExecute = false }).Dispose(); }
+            catch (Exception ex) { Log.Write("Start: " + ex.Message); }
+        }
+        public void Quit() { Leave(true); }
+        void Leave(bool release)
+        {
+            if (quitting) return; quitting = true; Cfg.Save(cfgFile); matrix.Stop(); Engine.Stop(release); Audio.Stop(); tray.Visible = false; tray.Dispose(); Osd.Close(); if (Exit != null) Exit();
+        }
+        // Speicher zurueckgeben, sobald alles laeuft, und danach alle paar Minuten
+        public void Slim() { int n = 0; var t = new Timer { Interval = 6000 }; t.Tick += (o, e) => { if (n++ == 0) t.Interval = 180000; Native.Trim(); }; t.Start(); }
+
+        public void Activate(string id)
+        {
+            Cfg.ActiveId = id; var set = Cfg.Set(); if (set != null && set.Items.Contains(id)) set.Last = id; Save(); BuildTray(); if (Refresh != null) Refresh();
+            if (Cfg.Overlay && sink != null && !InFront()) Osd.Say(Cfg.Active.Name, Cfg.Active.Colors[0]);
+        }
+        public void Next(int step) { var l = Cfg.InSet(); int i = l.FindIndex(p => p.Id == Cfg.ActiveId); Activate(l[i < 0 ? 0 : (i + step + l.Count) % l.Count].Id); }
+        // Profil waehlen: geht auf das Licht zurueck, das dort zuletzt an war
+        public void UseSet(string id)
+        {
+            Cfg.SetId = id ?? ""; var l = Cfg.InSet(); var s = Cfg.Set(); string light = Cfg.ActiveId; if (l.All(p => p.Id != light)) light = s != null && l.Any(p => p.Id == s.Last) ? s.Last : l[0].Id; Activate(light);
+        }
+
+        // ---------- Symbol neben der Uhr ----------
+        public void BuildTray()
+        {
+            if (sink == null) return;                         // Selbsttest
+            if (tray == null)
+            {
+                tray = new NotifyIcon { Text = "HEX" };
+                tray.Icon = Logos.Small(Cfg.Logo);
+                tray.MouseClick += (o, e) => { if (e.Button == MouseButtons.Left) Open(); }; tray.Visible = true;
+            }
+            var old = tray.ContextMenu; var m = new ContextMenu();
+            m.MenuItems.Add("Öffnen", (o, e) => Open()).DefaultItem = true; m.MenuItems.Add("-");
+            if (Cfg.Sets.Count > 0)
+            {
+                var sub = new MenuItem("Profil: " + (Cfg.Set() == null ? "Alle Lichter" : Cfg.Set().Name).Replace("&", "&&")); sub.MenuItems.Add("Alle Lichter", (o, e) => UseSet("")).Checked = Cfg.Set() == null;
+                foreach (var s in Cfg.Sets) { string id = s.Id; sub.MenuItems.Add(s.Name.Replace("&", "&&"), (o, e) => UseSet(id)).Checked = id == Cfg.SetId; } m.MenuItems.Add(sub); m.MenuItems.Add("-");
+            }
+            foreach (var p in Cfg.InSet()) { string id = p.Id; m.MenuItems.Add(p.Name.Replace("&", "&&"), (o, e) => Activate(id)).Checked = p.Id == Cfg.ActiveId; }
+            m.MenuItems.Add("-"); m.MenuItems.Add("Mikro stumm / an", (o, e) => Audio.ToggleMic());
+            m.MenuItems.Add("Licht-Steuerung an / aus", (o, e) => { Cfg.LightOn = !Cfg.LightOn; Save(); });
+            m.MenuItems.Add("-"); m.MenuItems.Add("Beenden", (o, e) => Quit());
+            tray.ContextMenu = m; if (old != null) Post(old.Dispose);
+        }
+        void HintTray()
+        {
+            if (Cfg.TrayHintShown) return; Cfg.TrayHintShown = true; Save(); Osd.Say("Läuft weiter, unten rechts neben der Uhr", "#FFFFFF");
+        }
+
+        // ---------- Tasten (nur welche Taste, nichts wird gespeichert) ----------
+        class Sink : NativeWindow
+        {
+            readonly App app; readonly Queue<Action> jobs = new Queue<Action>(); readonly IntPtr h;
+            public Sink(App a)
+            {
+                app = a; CreateHandle(new CreateParams { Parent = new IntPtr(-3), Caption = "TastaturCockpitKern" }); h = Handle;
+                var d = new[] { new Native.RawDevice { Page = 1, Usage = 6, Flags = 0x100, Target = h } };
+                if (!Native.RegisterRawInputDevices(d, 1, Marshal.SizeOf(typeof(Native.RawDevice)))) Log.Write("Tasten-Erkennung nicht verfuegbar: " + Marshal.GetLastWin32Error());
+            }
+            public void Post(Action a) { lock (jobs) jobs.Enqueue(a); Native.PostMessage(h, 0x8001, IntPtr.Zero, IntPtr.Zero); }
+            protected override void WndProc(ref Message m)
+            {
+                if (m.Msg == 0x8001) { Action a = null; lock (jobs) if (jobs.Count > 0) a = jobs.Dequeue(); try { if (a != null) a(); } catch (Exception ex) { Log.Write("Fehler: " + ex); } return; }
+                if (m.Msg == 0x0312) { app.Next(m.WParam.ToInt32() == 1 ? -1 : 1); return; }
+                if (m.Msg == 0x00FF) Raw(m.LParam);
+                base.WndProc(ref m);
+            }
+            readonly IntPtr buf = Marshal.AllocHGlobal(512);
+            void Raw(IntPtr l)
+            {
+                int head = 8 + 2 * IntPtr.Size, size = 512; if (Native.GetRawInputData(l, 0x10000003, buf, ref size, head) <= 0 || Marshal.ReadInt32(buf) != 1) return;
+                int make = (ushort)Marshal.ReadInt16(buf, head), flags = Marshal.ReadInt16(buf, head + 2), vk = (ushort)Marshal.ReadInt16(buf, head + 6);
+                if (vk == 255 || make == 0) return;                       // kuenstliche Zwischenmeldungen
+                app.Key(((flags & 2) != 0 ? "E0" : "") + (make & 0x7F).ToString("X2"), (flags & 1) == 0);
+            }
+        }
+
+        public void Key(string scan, bool isDown)
+        {
+            if (scan == "E02A" || scan == "E036") return;
+            if (scan == "E05B" && isDown)
+            {
+                winSeen = Environment.TickCount;
+                if (phys.Contains(WinKey)) { if (Engine.WinLock && !Within(lockAt, 300)) SetWinLock(false); }     // Windows hat die Taste gesehen, also ist sie frei
+                else if (phys.Contains(F5) && Cfg.MicKeyOn && learning == null) MicKey();
+            }
+            if (isDown) { int a = Array.IndexOf(ArrowScans, scan); if (a >= 0) arrowSeen[a] = Environment.TickCount; if (a == 3 && held.Count == 0) After(25, LearnRight); }
+            if ((scan == "3A" || scan == "45") && isDown && sink != null) After(40, () => ReadLocks(false));
+            int k; if (Layout.ByScan.TryGetValue(scan, out k)) { if (isDown) Engine.KeyDown(k); if (KeySeen != null) KeySeen(k, isDown); }
+            bool fresh = isDown ? held.Add(scan) : held.Remove(scan);
+            if (learning != null)
+            {
+                if (isDown) learnMax.Add(scan);
+                else if (held.Count == 0 && learnMax.Count > 0) { Cfg.MicCombo = learnMax.ToList(); Save(); EndLearn(true); }
+                return;
+            }
+            if (isDown && fresh && Cfg.MicKeyOn && Cfg.MicCombo.Contains(scan) && Cfg.MicCombo.All(held.Contains)) MicKey();
+        }
+
+        // Beide Wege koennen denselben Druck melden, deshalb zaehlt er nur einmal.
+        void MicKey() { if (unchecked(Environment.TickCount - (int)micAt) < 500 && micAt != -100000) return; micAt = Environment.TickCount; if (MicHit != null) MicHit(); else Audio.MicKeyPressed(); }
+
+        // Fn selbst meldet die Tastatur nicht. Fn+F5 erkennt man daran, dass F5 unten ist und zugleich
+        // eine Windows-Taste kommt, die niemand gedrueckt hat.
+        static readonly int F5 = Layout.ById["F5"], WinKey = Layout.ById["Win"];
+        static bool Within(long since, int ms) { return since != -100000 && unchecked(Environment.TickCount - (int)since) <= ms; }
+        public void Physical(HashSet<int> now)
+        {
+            if (now.Contains(F5) && !phys.Contains(F5) && !now.Contains(WinKey) && Within(winSeen, 60) && Cfg.MicKeyOn && learning == null) MicKey();
+            if (now.Contains(WinKey) && !phys.Contains(WinKey) && sink != null)
+                After(200, () => { if (!Within(winSeen, 400) && !Within(lockAt, 400) && !Engine.WinLock) SetWinLock(true); });   // gedrueckt, aber Windows merkt nichts: gesperrt
+            for (int i = 0; i < 4; i++) if (now.Contains(Arrow(i)) && !phys.Contains(Arrow(i)) && Cfg.FnArrows && Cfg.LightOn && learning == null) { int a = i, at = Environment.TickCount; After(50, () => ArrowCheck(a, at)); }
+            phys = now;
+        }
+
+        // Fn + Pfeil: Die Tastatur meldet den Pfeil, Windows bekommt ihn aber nicht (am Geraet gemessen).
+        static readonly int[] ArrowKeys = { Layout.ById["Up"], Layout.ById["Down"], Layout.ById["Left"], Layout.ById["Right"] };
+        static readonly string[] ArrowScans = { "E048", "E050", "E04B", "E04D" };
+        int Arrow(int i) { return i == 3 && Cfg.RightAt != 0 ? Cfg.RightAt : ArrowKeys[i]; }
+        // Rechts meldet sich an einer anderen Stelle als berechnet: zweimal allein gedrueckt, dann ist sie bekannt.
+        int rightGuess;
+        void LearnRight()
+        {
+            if (phys.Count != 1) return; int x = phys.First(); if (x == Arrow(3) || x == 0) return;
+            if (x != rightGuess) { rightGuess = x; return; } Cfg.RightAt = x; Save();
+        }
+        readonly long[] arrowSeen = { -100000, -100000, -100000, -100000 };
+        public Func<bool> CanTell = Native.FrontIsNormal;      // vor Programmen mit Adminrechten sehen wir keine Tasten, dann lieber nichts tun
+        void ArrowCheck(int a, int pressedAt)
+        {
+            if (arrowSeen[a] != -100000 && unchecked((int)arrowSeen[a] - pressedAt) > -40 || !CanTell()) return;
+            FnArrow(a); if (a > 1) return;
+            var t = new Timer { Interval = 400 }; t.Tick += (o, e) => { if (quitting || !phys.Contains(Arrow(a))) { t.Dispose(); return; } t.Interval = 130; FnArrow(a); }; t.Start();     // gedrueckt halten geht weiter
+        }
+        void FnArrow(int a)
+        {
+            Engine.Nudge();
+            if (a == 0) SetLight(Cfg.Light / 10 * 10 + 10); else if (a == 1) SetLight((Cfg.Light + 9) / 10 * 10 - 10); else { if (Engine.AutoProfileId != null) { Cfg.ActiveId = Engine.Current.Id; Engine.AutoProfileId = null; } Next(a == 2 ? -1 : 1); }     // eigene Wahl geht vor Spiel-Profil
+        }
+        public void SetLight(int v)
+        {
+            Cfg.Light = Math.Max(0, Math.Min(100, v)); Engine.Nudge(); if (saveTimer != null) SaveSoon(); if (!Cfg.Overlay) return;
+            string t = Cfg.Light == 0 ? "Licht aus" : "Licht " + Cfg.Light + " %"; if (Shown != null) Shown(t); else if (sink != null) Osd.Say(t, Cfg.Active.Colors[0], Cfg.Light);
+        }
+        // Rad: 72 01 und 72 04 sind Rasten in die beiden Richtungen, 91 meldet den Modus nach dem Knopf daneben.
+        public static readonly string[] WheelNames = { "Rad: Lautstärke", "Rad: Musik", "Rad: Helligkeit", "Rad: eigener Modus" };
+        long wheelAt = -100000; int wheelRun; float wheelVolume;
+        void Wheel(int code)
+        {
+            if (code != 1 && code != 4) return;
+            bool start = !Within(wheelAt, 400); int at = Environment.TickCount; wheelAt = at; if (start) { wheelRun = code; wheelVolume = Audio.Volume; } else if (code != wheelRun) wheelRun = 0;
+            if (Cfg.WheelMode == 0 && Cfg.WheelUp == 0 && start) After(300, () =>
+            {
+                float d = Audio.Volume - wheelVolume; if (Cfg.WheelUp == 0 && wheelRun == code && Math.Abs(d) > 0.01f) { Cfg.WheelUp = d > 0 ? code : 5 - code; Save(); }     // Richtung von der Lautstaerke abschauen
+            });
+            if (Cfg.WheelMode != 2 || !Cfg.WheelLight || !Cfg.LightOn) return;
+            int was = Cfg.Light; SetLight(was + (code == (Cfg.WheelUp == 0 ? 1 : Cfg.WheelUp) ? 2 : -2));
+            // Aendert sich dabei die Lautstaerke, steht das Rad doch nicht auf Helligkeit (z. B. nach dem Abstecken)
+            if (start) After(400, () => { if (Audio.VolumeChangedAt != -100000 && unchecked((int)Audio.VolumeChangedAt - at) >= 0) { Cfg.WheelMode = 0; SetLight(was); } });
+        }
+        void SetWheel(int mode)
+        {
+            Cfg.WheelMode = mode; if (saveTimer != null) SaveSoon(); if (mode == 2 && Cfg.WheelLight) Engine.Nudge(); if (!Cfg.Overlay || mode >= WheelNames.Length) return;
+            if (Shown != null) Shown(WheelNames[mode]); else if (sink != null) Osd.Say(WheelNames[mode], Cfg.Active.Colors[0]);
+        }
+        public void FromKeyboard(byte[] r)
+        {
+            if (r[1] == 0x72) Wheel(r[2]);
+            if (r[1] == 0x91) SetWheel(r[4]);
+            if (r[1] == 0x70 && r[2] == 0x02) SetWinLock(!Engine.WinLock);
+            if (r[1] == 0x78 && r[4] <= 1) SetCaps(r[4] == 1);
+            if (r[1] == 0x81 && r[4] > 0 && r[4] <= 100) { Engine.Battery = r[4]; Engine.Charging = r[3] == 1; }
+        }
+        void SetWinLock(bool on) { lockAt = Environment.TickCount; Engine.WinLock = on; if (Cfg.Overlay && sink != null) Osd.Say(on ? "Windows-Taste gesperrt" : "Windows-Taste frei", on ? "#FF3040" : "#30E080"); }
+        static void After(int ms, Action a) { var t = new Timer { Interval = ms }; t.Tick += (o, e) => { t.Stop(); t.Dispose(); a(); }; t.Start(); }
+
+        public void Learn(Action<bool> done)
+        {
+            learning = done; learnMax = new HashSet<string>(); held.Clear();
+            learnTimer = new Timer { Interval = 7000 }; learnTimer.Tick += (o, e) => EndLearn(false); learnTimer.Start();
+        }
+        void EndLearn(bool ok) { learnTimer.Stop(); var d = learning; learning = null; held.Clear(); if (d != null) d(ok); }
+
+        public void ApplyHotkeys()
+        {
+            Native.UnregisterHotKey(sink.Handle, 1); Native.UnregisterHotKey(sink.Handle, 2);
+            if (!Cfg.Hotkeys) return;
+            if (!Native.RegisterHotKey(sink.Handle, 1, 6, 0x21) | !Native.RegisterHotKey(sink.Handle, 2, 6, 0x22)) MessageBox.Show("Ein anderes Programm benutzt diese Tasten schon.", "HEX");
+        }
+
+        // ---------- einmal pro Sekunde ----------
+        void ReadLocks(bool first)
+        {
+            bool caps, num; Native.Toggles(out caps, out num); if (first) { Engine.Num = num; Engine.Caps = caps; } else { SetNum(num); SetCaps(caps); }
+        }
+        public Action<string> Shown;                // nur fuer den Selbsttest
+        public void SetNum(bool num)
+        {
+            if (num == Engine.Num) return; Engine.Num = num; string t = num ? "Num Lock an" : "Num Lock aus"; if (!Cfg.Overlay) return;
+            if (Shown != null) Shown(t); else if (sink != null) Osd.Say(t, num ? Cfg.NumColor : "#77777D");
+        }
+        void SetCaps(bool caps)
+        {
+            if (caps == Engine.Caps) return; Engine.Caps = caps; if (Cfg.Overlay && sink != null) Osd.Say(caps ? "Caps Lock an" : "Caps Lock aus", caps ? "#FFFFFF" : "#77777D");
+        }
+        void Slow()
+        {
+            if (beat % 3 == 0) ReadLocks(false);
+            // Verlorene Loslass-Meldungen (z. B. Sperrbildschirm) nicht ewig mitschleppen
+            if (held.Count > 0 && Native.IdleSeconds() > 3 && learning == null) { held.Clear(); if (KeysLost != null) KeysLost(); }
+            CheckGame(); if (++beat % 300 == 0) ReadBattery(null);
+        }
+        void CheckGame()
+        {
+            string id = null;
+            if (Cfg.Games.Count > 0)
+            {
+                string n = ProgramInFront(); var g = Cfg.Games.FirstOrDefault(x => x.Process.Equals(n, StringComparison.OrdinalIgnoreCase)); if (g != null) id = g.ProfileId;
+            }
+            if (id == lastAuto) return; lastAuto = id; Engine.AutoProfileId = id;
+            if (Cfg.Overlay) { var p = Engine.Current; Osd.Say(p.Name, p.Colors[0]); }
+        }
+        static string ProgramInFront()
+        {
+            int pid; Native.GetWindowThreadProcessId(Native.GetForegroundWindow(), out pid); if (pid == 0) return "";
+            try { using (var p = Process.GetProcessById(pid)) return p.ProcessName; } catch (Exception) { return ""; }
+        }
+        public static List<string> RunningPrograms()
+        {
+            var skip = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "HEX", "TextInputHost", "ApplicationFrameHost", "SystemSettings", "explorer", "NVIDIA Overlay", "claude", "SignalRgb", "steamwebhelper", "ArmouryCrate", "ShellExperienceHost", "SearchHost" };
+            var r = new List<string>();
+            foreach (var p in Process.GetProcesses()) using (p) { try { if (p.MainWindowHandle != IntPtr.Zero && !string.IsNullOrEmpty(p.MainWindowTitle) && !skip.Contains(p.ProcessName)) r.Add(p.ProcessName); } catch (Exception) { } }
+            return r.Distinct().OrderBy(x => x).ToList();
+        }
+        public void ReadBattery(Action done)
+        {
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                bool c; int b = KeyboardDevice.ReadBattery(out c); if (b >= 0) { Engine.Battery = b; Engine.Charging = c; }
+                if (done != null) Post(done);
+            });
+        }
+
+        // ---------- Helfer ----------
+        public static void Media(byte vk) { Native.keybd_event(vk, 0, 1, IntPtr.Zero); Native.keybd_event(vk, 0, 3, IntPtr.Zero); }
+        public static void Open(string what, string args = "")
+        {
+            try { Process.Start(new ProcessStartInfo(what, args) { UseShellExecute = true }); }
+            catch (Exception) { MessageBox.Show("Das Programm wurde nicht gefunden.", "HEX"); }
+        }
+        public void OpenArmoury() { Open("explorer.exe", @"shell:AppsFolder\B9ECED6F.ArmouryCrate_qmba6cd70vzyy!App"); }
+        public void OpenSignal() { Open(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"VortxEngine\SignalRgbLauncher.exe")); }
+
+        public void SetLogo(string id)
+        {
+            Cfg.Logo = id; Save(); if (tray != null) { var old = tray.Icon; tray.Icon = Logos.Small(id); old.Dispose(); }
+            if (Program.Probe == null && sink != null) try { Logos.Shortcut(id, Path.GetDirectoryName(cfgFile)); } catch (Exception ex) { Log.Write("Verknüpfung: " + ex.Message); }
+        }
+        // Frueher hiess die App Tastatur-Cockpit: alten Autostart-Eintrag auf den neuen Namen umziehen
+        static void Rename()
+        {
+            try
+            {
+                using (var k = Registry.CurrentUser.OpenSubKey(RunKey, true)) if (k != null && k.GetValue("Tastatur-Cockpit") != null) { Autostart = true; k.DeleteValue("Tastatur-Cockpit", false); }
+                SignalBridge.Rename();
+            }
+            catch (Exception ex) { Log.Write("Umzug: " + ex.Message); }
+        }
+
+        const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        public static bool Autostart
+        {
+            get { using (var k = Registry.CurrentUser.OpenSubKey(RunKey)) return k != null && k.GetValue("HEX") != null; }
+            set
+            {
+                using (var k = Registry.CurrentUser.CreateSubKey(RunKey))
+                    if (value) k.SetValue("HEX", "\"" + Assembly.GetExecutingAssembly().Location + "\" --still"); else k.DeleteValue("HEX", false);
+            }
+        }
+    }
+
+    // Die Logos stecken als Dateien in der exe. Kein WPF hier, damit der stille Kern klein bleibt.
+    public static class Logos
+    {
+        public static readonly string[] Ids = { "maske", "volt", "kaiser", "ravage", "oni", "reaper", "valkyr", "hex" }, Names = { "Maske", "Volt", "Kaiser", "Ravage", "Oni", "Reaper", "Valkyr", "Sechseck" };
+        public static Stream Open(string id) { return Assembly.GetExecutingAssembly().GetManifestResourceStream("logo-" + (Ids.Contains(id) ? id : Ids[0]) + ".ico"); }
+        public static Stream Eyes(string id) { return Assembly.GetExecutingAssembly().GetManifestResourceStream("augen-" + (Ids.Contains(id) ? id : Ids[0]) + ".png"); }
+        public static Icon Small(string id) { using (var s = Open(id)) return new Icon(s, SystemInformation.SmallIconSize); }
+        // Die Verknuepfung auf dem Desktop bekommt dasselbe Bild
+        public static void Shortcut(string id, string dir)
+        {
+            string link = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "HEX.lnk"); if (!File.Exists(link)) return;
+            string ico = Path.Combine(dir, "logo-" + id + ".ico"); using (var s = Open(id)) using (var f = File.Create(ico)) s.CopyTo(f);
+            var t = Type.GetTypeFromProgID("WScript.Shell"); object sh = Activator.CreateInstance(t), l = t.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, sh, new object[] { link });
+            l.GetType().InvokeMember("IconLocation", BindingFlags.SetProperty, null, l, new object[] { ico + ",0" }); l.GetType().InvokeMember("Save", BindingFlags.InvokeMethod, null, l, null);
+            foreach (var old in Directory.GetFiles(dir, "logo-*.ico")) if (old != ico) File.Delete(old);
+            Native.SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero);
+        }
+    }
+
+    // Kurze Einblendung unten in der Mitte. Faengt keine Klicks ab, nimmt keinem Spiel den Fokus und lebt nur, solange sie zu sehen ist.
+    // Ein einziges Fenster: Neuer Text wird darin gezeichnet, der Balken gleitet, am Ende blendet es aus.
+    public class Osd
+    {
+        Box box; Timer timer; int until; public int Made; public bool Hidden;     // Hidden: Selbsttest zeichnet, ohne etwas zu zeigen
+        public float Bar { get { return box == null ? -1 : box.Bar; } }
+        public void Say(string text, string color, int level = -1)
+        {
+            until = Environment.TickCount + 1600; if (box == null) { box = new Box(); Made++; }
+            box.Set(text, color, level); if (!Hidden) Native.ShowWindow(box.Handle, 8);
+            if (timer == null) { timer = new Timer(); timer.Tick += (o, e) => Step(); } timer.Interval = 15; timer.Start();
+        }
+        void Step()
+        {
+            int left = unchecked(until - Environment.TickCount); bool moving = box.Slide(); double goal = left > 0 ? 0.96 : 0, o = box.Opacity;
+            if (Math.Abs(goal - o) > 0.01) { box.Opacity = goal > o ? Math.Min(goal, o + 0.16) : Math.Max(goal, o - 0.08); moving = true; }
+            if (left <= 0 && box.Opacity < 0.02) { Close(); return; }
+            timer.Interval = moving ? 15 : Math.Max(15, left);
+        }
+        public void Close() { if (timer != null) { timer.Dispose(); timer = null; } if (box != null) { box.Dispose(); box = null; } }
+
+        class Box : Form
+        {
+            string text = ""; Color dot; readonly Font font; readonly float k; int level = -1; public float Bar;
+            public Box()
+            {
+                FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; BackColor = Color.FromArgb(28, 28, 30); AutoScaleMode = AutoScaleMode.None; Opacity = 0;
+                SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.Opaque, true);
+                using (var g = Graphics.FromHwnd(IntPtr.Zero)) k = g.DpiX / 96; font = new Font("Segoe UI Semibold", 16 * k, GraphicsUnit.Pixel);
+            }
+            public void Set(string t, string hex, int bar)
+            {
+                if (level < 0) Bar = bar; text = t; level = bar; var c = Rgb.Parse(hex); dot = Color.FromArgb(c.R, c.G, c.B); int w, h = (int)((level < 0 ? 44 : 56) * k);
+                using (var g = Graphics.FromHwnd(IntPtr.Zero)) w = level < 0 ? (int)(g.MeasureString(t, font).Width + 58 * k) : (int)(240 * k);
+                if (w != Width || h != Height || Region == null)
+                {
+                    var a = Screen.PrimaryScreen.WorkingArea; Bounds = new Rectangle(a.Left + (a.Width - w) / 2, a.Bottom - h - (int)(56 * k), w, h);
+                    IntPtr rg = Native.CreateRoundRectRgn(0, 0, w + 1, h + 1, (int)(14 * k), (int)(14 * k)); var old = Region; Region = Region.FromHrgn(rg); Native.DeleteObject(rg); if (old != null) old.Dispose();
+                }
+                Invalidate();
+            }
+            public bool Slide() { if (level < 0 || Bar == level) return false; Bar += (level - Bar) * 0.28f; if (Math.Abs(level - Bar) < 0.3f) Bar = level; Invalidate(); return true; }
+            protected override bool ShowWithoutActivation { get { return true; } }
+            protected override CreateParams CreateParams { get { var p = base.CreateParams; p.ExStyle |= 0x20 | 0x80 | 0x08000000 | 8 | 0x80000; return p; } }
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                var g = e.Graphics; g.Clear(BackColor); g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                using (var b = new SolidBrush(dot))
+                {
+                    if (level < 0) g.FillRectangle(b, 18 * k, 15 * k, 4 * k, Height - 30 * k);
+                    else { float full = Width - 36 * k; using (var rail = new SolidBrush(Color.FromArgb(62, 62, 66))) g.FillRectangle(rail, 18 * k, 37 * k, full, 5 * k); g.FillRectangle(b, 18 * k, 37 * k, full * Bar / 100f, 5 * k); }
+                }
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit; g.DrawString(text, font, Brushes.White, (level < 0 ? 32 : 14) * k, level < 0 ? (Height - font.Height) / 2f : 9 * k);
+            }
+            protected override void Dispose(bool d) { if (d) font.Dispose(); base.Dispose(d); }
+        }
+    }
+}

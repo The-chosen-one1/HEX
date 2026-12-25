@@ -1,0 +1,8 @@
+# Nur das hier kommt ins Projekt. Alles andere (vor allem der Ordner "daten" mit den eigenen Einstellungen) bleibt auf dem PC.
+/*
+!/.gitignore
+!/README.md
+!/quellcode/
+!/logos/
+!/bilder/
+__pycache__/

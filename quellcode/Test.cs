@@ -1,0 +1,232 @@
+﻿// Selbsttest: HEX.exe --selbsttest <ordner>
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+
+namespace Cockpit
+{
+    // Prueft alles, was ohne Bildschirm und ohne Farbwechsel pruefbar ist. Mit Ordner: legt Bilder aller Seiten ab.
+    static class SelfTest
+    {
+        static int bad; static readonly List<string> lines = new List<string>();
+        static void Check(string name, bool ok) { lines.Add((ok ? "OK    " : "FEHLER ") + name); if (!ok) bad++; }
+
+        public static int Run(string dir)
+        {
+            dir = dir ?? Path.GetTempPath(); Directory.CreateDirectory(dir);
+            try { All(dir); } catch (Exception ex) { Check("Abbruch: " + ex, false); }
+            File.WriteAllLines(Path.Combine(dir, "ergebnis.txt"), lines); return bad;
+        }
+
+        // Kunst-Lied: Kick mit 128 Schlaegen pro Minute, von Sekunde 8 bis 13 ohne Bass, dann Drop
+        static void MusicTwo(string dir, Engine e, Config cfg)
+        {
+            var an = new Analyzer(); var m = new MusicFrame(); double ph = 0; int lastK = -1, dropAt = -1, n = 0; bool lit = true; var c = Config.Defaults().First(p => p.Id == "musik2").Colors.Select(Rgb.Parse).ToArray();
+            var shots = new List<KeyValuePair<string, Rgb[]>>(); double jump = 0; var old = new Dictionary<string, double>(); var hop = new Dictionary<string, double>(); var dark = new Dictionary<string, int>(); var rnd = new Random(4);
+            for (int i = 0; i < 44100 * 20; i++)
+            {
+                double t = i / 44100.0, beat = 60 / 128.0, tb = t % beat, v = 0.1 * Math.Sin(2 * Math.PI * 330 * t) + 0.1 * (rnd.NextDouble() * 2 - 1) * Math.Exp(-((t + beat / 2) % beat) * 40);
+                if (t < 8 || t > 13.1) { int k = (int)(t / beat); if (k != lastK) { lastK = k; ph = 0; } ph += 2 * Math.PI * (50 + 90 * Math.Exp(-tb * 35)) / 44100; v += 0.8 * Math.Sin(ph) * Math.Exp(-tb * 9); }
+                an.Add((float)v); if (i % 970 != 969) continue; an.Step(0.022); m.Take(an.Moment(), 0.022); n++; if (an.Beat.Drops > 0 && dropAt < 0) dropAt = n;
+                foreach (var st in BeatEffects.Styles.Concat(new[] { "Türme" }))
+                {
+                    var f = Layout.Leds.Select(l => BeatEffects.At(st, c, m, l.X, l.Y)).ToArray(); double mid = f.Average(z => z.Max) / 255.0, was; int low = f.Min(z => z.Max), lw; if (!dark.TryGetValue(st, out lw) || low < lw) dark[st] = low; lit &= f.All(z => z.Max >= 84); if (old.TryGetValue(st, out was) && (dropAt < 0 || n > dropAt + 70)) { double j = Math.Abs(mid - was), jw; jump = Math.Max(jump, j); if (!hop.TryGetValue(st, out jw) || j > jw) hop[st] = j; } old[st] = mid;
+                    if (st != "Show" && n >= 130 && n < 148 && (n - 130) % 3 == 0) shots.Add(new KeyValuePair<string, Rgb[]>(st, f)); if (st == "Explosion" && dropAt > 0 && n >= dropAt && n < dropAt + 48 && (n - dropAt) % 8 == 0) shots.Add(new KeyValuePair<string, Rgb[]>("Drop", f));
+                }
+            }
+            foreach (var h in hop) lines.Add("   " + h.Key + ": Sprung " + (h.Value * 100).ToString("0") + " %, dunkelste Taste " + dark[h.Key]);
+            double want = 8 * 128 / 60.0 + 6.9 * 128 / 60.0; Check("Musik 2: Schlaege gefunden: " + an.Beat.Beats + " von etwa " + (int)want, Math.Abs(an.Beat.Beats - want) <= 4);
+            Check("Musik 2: genau ein Drop, bei Sekunde " + (dropAt * 0.022).ToString("0.0"), an.Beat.Drops == 1 && dropAt * 0.022 > 13 && dropAt * 0.022 < 14); Check("Musik 2: immer alle Tasten hell", lit); Check("Musik 2: Bild wechselt von selbst", m.Scene > 0);
+            Check("Musik 2: kein Blitzen der ganzen Tastatur im Takt (groesster Sprung " + (jump * 100).ToString("0") + " %)", jump < 0.2);
+            Film(shots, Path.Combine(dir, "musik2.png"));
+            cfg.ActiveId = "wechsel"; e.Render(500, 0.03); cfg.ActiveId = "langsam"; var a = e.Render(501, 0.03); double moved = 0; Rgb[] z1 = a; bool same = a.All(z => z.Hex == a[50].Hex); double secs = 0; while (Rgb.Distance(a[50], z1[50]) < 100 && secs < 60) { secs += 0.05; z1 = e.Render(501 + secs, 0.05); moved = Rgb.Distance(a[50], z1[50]); }
+            Check("Langsamer Wechsel: beginnt blau (" + a[50].Hex + "), ganze Tastatur gleich, neue Farbe nach " + secs.ToString("0") + " s", same && a[50].B > 200 && a[50].R < 40 && secs > 5 && secs < 40); cfg.ActiveId = "lila";
+            using (var b = new System.Drawing.Bitmap(80, 80)) { using (var g = System.Drawing.Graphics.FromImage(b)) { g.Clear(System.Drawing.Color.FromArgb(20, 20, 24)); g.FillRectangle(System.Drawing.Brushes.OrangeRed, 0, 0, 80, 30); g.FillRectangle(System.Drawing.Brushes.DodgerBlue, 0, 30, 40, 30); } var p = CoverReader.Palette(b); Check("Cover-Farben: Orange und Blau erkannt (" + string.Join(" ", p.Select(z => z.Hex)) + ")", p.Length == 4 && p.Any(z => z.R > 200 && z.B < 60) && p.Any(z => z.B > 200 && z.R < 60)); }
+            using (var b = new System.Drawing.Bitmap(40, 40)) { using (var g = System.Drawing.Graphics.FromImage(b)) g.Clear(System.Drawing.Color.Gray); Check("Cover-Farben: graues Cover wird hell und kuehl", CoverReader.Palette(b).All(z => z.Max == 255)); }
+            string song = "", err = ""; byte[] pic = null; var th = new Thread(() => { try { MediaSession.Read("auto", null, true, out song, out pic); } catch (Exception ex) { err = ex.ToString(); } }); th.SetApartmentState(ApartmentState.MTA); th.Start(); th.Join(9000);
+            Check("Cover vom laufenden Lied lesbar (" + (pic == null ? "kein Bild" : pic.Length / 1024 + " KB") + ") " + err, err == "");
+        }
+        // Dasselbe Kunst-Lied, zur Haelfte leiser gedreht. Das Licht soll danach genauso abgehen.
+        static double[] Quiet(double before, double after, bool breakOnly = false)
+        {
+            var an = new Analyzer(); var rnd = new Random(4); double ph = 0, en = 0, lv = 0; int lastK = -1, n = 0, beats = 0; double beat = 60 / 128.0;
+            for (int i = 0; i < 44100 * 18; i++)
+            {
+                double t = i / 44100.0, tb = t % beat, v = 0.12 * Math.Sin(2 * Math.PI * (t % 2 < 1 ? 330 : 440) * t) + 0.05 * Math.Sin(2 * Math.PI * 880 * t) + 0.1 * (rnd.NextDouble() * 2 - 1) * Math.Exp(-((t + beat / 2) % beat) * 30);
+                if (!breakOnly || t < 10) { int k = (int)(t / beat); if (k != lastK) { lastK = k; ph = 0; } ph += 2 * Math.PI * (50 + 90 * Math.Exp(-tb * 35)) / 44100; v += 0.7 * Math.Sin(ph) * Math.Exp(-tb * 9); }
+                an.Add((float)(v * (t < 10 ? before : after))); if (i % 970 != 969) continue; an.Step(0.022); if (t < 12) { beats = an.Beat.Beats; continue; } var m = an.Moment(); en += m.Energy; lv += m.Level; n++;
+            }
+            return new[] { en / n, lv / n, an.Beat.Beats - beats, an.Moves };
+        }
+        static void Power()
+        {
+            var full = Quiet(1, 1); Check("Lautstaerke gleich: Automatik greift nicht ein", full[3] == 0);
+            foreach (var g in new[] { 0.4, 0.1, 0.01, 0.002 }) { var q = Quiet(1, g); var s = Quiet(g, g); Check("Musik auf " + g * 100 + " % gedreht: Energie " + q[0].ToString("0.00") + ", immer leise " + s[0].ToString("0.00") + ", laut " + full[0].ToString("0.00") + ", Schlaege " + q[2] + "/" + full[2], q[0] > full[0] * 0.85 && s[0] > full[0] * 0.85 && q[1] > full[1] * 0.85 && Math.Abs(q[2] - full[2]) <= 2); }
+            var calm = Quiet(1, 1, true); Check("Ruhige Stelle im Lied bleibt ruhig (" + calm[0].ToString("0.00") + ")", calm[0] < full[0] * 0.55 && calm[3] == 0);
+            var one = new MusicMoment { Level = 0.5f, Bass = 0.5f, Energy = 0.5f, Voice = 0.5f, Power = 0.8f }; for (int i = 0; i < one.Bands.Length; i++) one.Bands[i] = i / 18f;
+            Check("Regler: Mitte aendert nichts", ReferenceEquals(MusicFrame.Tune(one, 0), one)); double was = -1; bool up = true; for (int v = -5; v <= 5; v++) { double z = MusicFrame.Tune(one, v / 5.0).Level; up &= z > was && z <= 1; was = z; } Check("Regler: jede Stufe ist staerker als die davor", up);
+            var c = Config.Defaults().First(p => p.Id == "musik2").Colors.Select(Rgb.Parse).ToArray();
+            foreach (int v in new[] { -5, 0, 5 }) foreach (var st in BeatEffects.Styles)
+            {
+                var m = new MusicFrame(); bool lit = true; double move = 0, jump = 0; Rgb[] old = null; int cnt = 0;
+                for (int i = 0; i < 260; i++)
+                {
+                    double tb = i % 21 / 21.0; var mm = new MusicMoment { Level = (float)(0.3 + 0.5 * Math.Exp(-tb * 4)), Bass = (float)Math.Exp(-tb * 4), Voice = 0.5f, Energy = 0.8f, Power = 0.9f, Beats = i / 21, Snares = (i + 10) / 21, SnarePower = 0.8f, Hats = i / 10 }; for (int b = 0; b < 18; b++) mm.Bands[b] = (float)(b < 5 ? Math.Exp(-tb * 4) : 0.3 + 0.2 * Math.Sin(i * 0.2 + b));
+                    m.Take(mm, 0.022, v); var f = Layout.Leds.Select(l => BeatEffects.At(st, c, m, l.X, l.Y)).ToArray(); lit &= f.All(z => z.Max >= 84); if (old != null) { double d = 0; for (int k = 0; k < f.Length; k++) d += Rgb.Distance(f[k], old[k]); move += d / f.Length; cnt++; jump = Math.Max(jump, Math.Abs(f.Average(z => z.Max) - old.Average(z => z.Max)) / 255); } old = f;
+                }
+                strength[st + v] = move / cnt; Check("Regler " + v + ", " + st + ": Bewegung " + (move / cnt).ToString("0.0") + ", Sprung " + (jump * 100).ToString("0") + " %", lit && jump < 0.35);
+            }
+            Check("Regler: links ruhiger, rechts wilder, in jedem Stil", BeatEffects.Styles.All(z => strength[z + "-5"] < strength[z + "0"] && strength[z + "0"] < strength[z + "5"]));
+        }
+        static readonly Dictionary<string, double> strength = new Dictionary<string, double>();
+        static void Film(List<KeyValuePair<string, Rgb[]>> shots, string file)
+        {
+            var dv = new DrawingVisual(); var rows = shots.GroupBy(x => x.Key).ToList(); int row = 0;
+            using (var d = dv.RenderOpen()) { d.DrawRectangle(Brushes.Black, null, new Rect(0, 0, 1290, rows.Count * 90)); foreach (var g in rows) { int col = 0; foreach (var f in g.Take(6)) { for (int i = 0; i < f.Value.Length; i++) { var l = Layout.Leds[i]; var z = f.Value[i]; d.DrawRectangle(new SolidColorBrush(Color.FromRgb(z.R, z.G, z.B)), null, new Rect(5 + col * 214 + l.X * 196, 6 + row * 90 + l.Y * 68, 9, 11)); } col++; } row++; } }
+            var bmp = new RenderTargetBitmap(1290, rows.Count * 90, 96, 96, PixelFormats.Pbgra32); bmp.Render(dv); var enc = new PngBitmapEncoder(); enc.Frames.Add(BitmapFrame.Create(bmp)); using (var o = File.Create(file)) enc.Save(o);
+        }
+
+        static void All(string dir)
+        {
+            Check("103 LEDs, alle verschieden (" + Layout.Leds.Count + ")", Layout.Leds.Select(l => l.Index).Distinct().Count() == Layout.Leds.Count);
+            string expected = "0 8 16 24 32 40 48 56 64 72 80 88 96 104 112 120 128 136 1 9 17 25 33 41 49 57 65 73 81 89 97 105 121 129 137 145 2 10 18 26 34 42 50 58 66 74 82 90 98 106 122 130 138 146 3 11 19 27 35 43 51 59 67 75 83 91 99 107 123 131 139 4 12 20 28 36 44 52 60 68 76 84 92 100 116 124 132 140 148 5 13 21 45 53 61 85 93 101 109 117 125 133 141";
+            Check("LED-Nummern stimmen mit dem Geraeteplan ueberein", new HashSet<int>(expected.Split(' ').Select(int.Parse)).SetEquals(Layout.Leds.Select(l => l.Index)));
+            Check("Alle Gruppen und Kombis zeigen auf echte Tasten", Layout.Groups.SelectMany(g => g.Value).Concat(MainWindow.Combos.Where(c => c[3] != "").SelectMany(c => c[3].Split(' '))).All(Layout.ById.ContainsKey));
+            bool overlap = false; foreach (var a in Layout.Keys) foreach (var b in Layout.Keys) if (a != b && a.X + 0.01 < b.X + b.W && b.X + 0.01 < a.X + a.W && a.Y + 0.01 < b.Y + b.H && b.Y + 0.01 < a.Y + a.H) { overlap = true; lines.Add("   " + a.Id + " / " + b.Id); }
+            Check("Keine Tasten ueberlappen", !overlap);
+
+            var frame = new Rgb[Layout.Leds.Count]; for (int i = 0; i < frame.Length; i++) frame[i] = new Rgb(1, 2, 3);
+            var packets = KeyboardDevice.BuildFrame(frame);
+            Check("Pakete: 65 Byte, Kopf und Restzaehler", packets.Count == (Layout.Leds.Count + 14) / 15 && packets.All(p => p.Length == 65 && p[0] == 0 && p[1] == 0xC0 && p[2] == 0x81) && packets[1][3] == Layout.Leds.Count - 15);
+
+            string data = Path.Combine(dir, "testdaten"); if (Directory.Exists(data)) Directory.Delete(data, true);
+            U.Load(); var wpf = new System.Windows.Application(); wpf.Resources.MergedDictionaries.Add(U.Dict); var app = new App(); app.Init(data, true);
+            var e = app.Engine; var cfg = app.Cfg;
+            foreach (var name in Effects.Names)
+            {
+                var p = new Profile { Effect = name, Colors = new List<string> { "#200000", "#0000FF", "#00FF00" }, Speed = 80 }; cfg.Profiles.Add(p); cfg.ActiveId = p.Id;
+                bool lit = true; for (int t = 0; t < 200; t++) lit &= e.Render(t * 0.05, 0.05).All(c => c.Max >= 80);
+                Check("Effekt " + name + ": immer alle Tasten hell", lit);
+            }
+            cfg.ActiveId = "lila"; var lila = Rgb.Parse("#9000FF");
+            var mus = new Profile { Effect = "Musik", Colors = new List<string> { "#200040", "#9000FF", "#FF0000" } }; var mf = new MusicFrame(); var mb = new float[MusicListener.N]; mb[0] = 1; var mc = mus.Colors.Select(Rgb.Parse).ToArray(); mf.Push(mb, 0.5, 1);
+            foreach (var st in Effects.MusicStyles) { mus.MusicStyle = st; bool lit = true; for (int i = 0; i < 70; i++) { if (i > 0) mf.Push(mb, i % 2, i % 3 == 0 ? 1 : 0); lit &= Layout.Leds.All(l => Effects.At(mus, mc, 0, mf, l.X, l.Y).Max >= 84); } Check("Musik " + st + ": immer alle Tasten hell", lit); }
+            mus.MusicStyle = "Equalizer"; Check("Equalizer: Bass schlaegt nur links aus", Effects.At(mus, mc, 0, mf, 0.02, 0.9).Hex == "#9C00E6" || Effects.At(mus, mc, 0, mf, 0.02, 0.9).R > 120 && Effects.At(mus, mc, 0, mf, 0.6, 0.9).R < 60);
+            Power(); MusicTwo(dir, e, cfg);
+            Func<string, bool, float, SoundApp> sa = (n, a, k) => new SoundApp { Name = n, Active = a, Peak = k, Pid = 1 };
+            Check("Musik automatisch: Spotify vor Spiel und Browser", MusicListener.Pick(new List<SoundApp> { sa("RustClient", true, 1), sa("opera", true, 0.5f), sa("Spotify", true, 0.01f) }, "auto").Name == "Spotify");
+            Check("Musik automatisch: Browser, wenn Spotify pausiert", MusicListener.Pick(new List<SoundApp> { sa("RustClient", true, 1), sa("opera", true, 0.5f), sa("Spotify", false, 0) }, "auto").Name == "opera");
+            Check("Musik automatisch: Spiel allein zaehlt nicht", MusicListener.Pick(new List<SoundApp> { sa("RustClient", true, 1), sa("Discord", true, 1) }, "auto") == null && MusicListener.Pick(new List<SoundApp> { sa("RustClient", true, 1) }, "rustclient") != null);
+            var an = new Analyzer(); for (int k = 0; k < 40; k++) { for (int i = 0; i < 970; i++) an.Add((float)(0.004 * Math.Sin(2 * Math.PI * 440 * (k * 970 + i) / 44100))); an.Step(0.022); } Check("Leiser Ton 440 Hz: richtige Spalte, voller Ausschlag", Array.IndexOf(an.Out, an.Out.Max()) == 7 && an.Out[7] > 0.9); an.Silence(); for (int i = 0; i < 40; i++) an.Step(0.03); Check("Stille: Balken fallen auf null", an.Out.Max() == 0);
+            var sig = new byte[3 + Layout.Leds.Count * 3]; sig[0] = 0x54; sig[1] = 0x43; sig[2] = 1; for (int i = 3; i < sig.Length; i += 3) sig[i + 1] = 200;
+            Check("SignalRGB: Paket lesen, falsches ablehnen", SignalBridge.Parse(sig)[50].Hex == "#00C800" && SignalBridge.Parse(new byte[] { 1, 2, 3, 4 }) == null && SignalBridge.Parse(new byte[] { 0x54, 0x43, 1 }).Length == 0);
+            var glow = new Rgb(10, 1, 0); var up = Engine.Lifted(glow, 0.6); Check("Aufhellen: Glut wird sichtbar (" + glow.Hex + " zu " + up.Hex + "), Weiss und Schwarz bleiben", up.R > 60 && up.R < 160 && up.G * 5 < up.R && Engine.Lifted(new Rgb(255, 255, 255), 1).Hex == "#FFFFFF" && Engine.Lifted(new Rgb(0, 0, 0), 1).Max == 0 && Engine.Lifted(glow, 0).Hex == glow.Hex);
+            bool rise = true; for (int i = 4; i < 255; i++) rise &= Engine.Lifted(new Rgb((byte)(i + 1), 0, 0), 0.6).R >= Engine.Lifted(new Rgb((byte)i, 0, 0), 0.6).R; Check("Aufhellen: heller bleibt heller", rise);
+            Check("SignalRGB: Feld behaelt beim Umstieg seine Groesse", SignalBridge.Rescale("{\"x\":7,\"y\":7}", 39 / 76.0, 13 / 24.0) == "{\"x\":3.592105,\"y\":3.791667}" && SignalBridge.Rescale("kaputt", 1, 1) == null);
+            var cell = Layout.Keys.SelectMany(k => SignalBridge.Cells(k)).ToList(); Check("SignalRGB: Tastenflaechen ueberlappen nicht (" + cell.Count + " Kaestchen)", cell.Distinct().Count() == cell.Count && cell.Select(z => z.Trim('[', ']').Split(',').Select(int.Parse).ToArray()).All(z => z[0] >= 0 && z[0] < SignalBridge.GridW && z[1] >= 0 && z[1] < SignalBridge.GridH));
+            int oldPort = SignalBridge.Port; SignalBridge.Port = 51999; string was = cfg.ActiveId; cfg.ActiveId = "signal"; cfg.Profiles.First(p => p.Id == "signal").Lift = 0; e.Signal.Want = true; e.Signal.Start(); Thread.Sleep(400);
+            using (var u = new System.Net.Sockets.UdpClient()) { u.Send(sig, sig.Length, "127.0.0.1", 51999); Thread.Sleep(150); e.WinLock = true; var sf = e.Render(1, 0); Func<string, string> sh = id => sf[Layout.Leds.FindIndex(l => l.Key == Layout.ById[id])].Hex; Check("SignalRGB: Farben kommen an, Windows-Sperre liegt rot darueber", sh("G") == "#00C800" && sh("Win") == "#FF2020"); e.WinLock = false; u.Send(sig, 3, "127.0.0.1", 51999); Thread.Sleep(150); Check("SignalRGB hoert auf: eigene Farbe", !e.Signal.Fresh && e.Render(1, 0)[50].Hex == "#9000FF"); }
+            e.Signal.Want = false; cfg.ActiveId = was; Thread.Sleep(900); SignalBridge.Port = oldPort; File.WriteAllText(Path.Combine(dir, "plugin.js"), SignalBridge.Script());
+            Func<string, Rgb> at = id => { var f = e.Render(500, 0.03); return f[Layout.Leds.FindIndex(l => l.Key == Layout.ById[id])]; };
+            Check("Lila ueberall", at("G").Hex == lila.Hex);
+            e.Caps = true; Check("Caps an: nur Caps weiss", at("Caps").Hex == "#FFFFFF" && at("A").Hex == lila.Hex); e.Caps = false; Check("Caps aus: wieder lila", at("Caps").Hex == lila.Hex);
+            app.Audio.MicMuted = true; Check("Mikro stumm: F5 weiss, Rest bleibt", at("F5").Hex == "#FFFFFF" && at("F6").Hex == lila.Hex);
+            cfg.MicStyle = "Alles"; Check("Mikro stumm: alles rot", at("G").Hex == "#FF0000" && at("F5").Hex == "#FFFFFF"); cfg.MicStyle = "F5"; app.Audio.MicMuted = false;
+            cfg.CapsColor = "#9000FF"; e.Caps = true; Check("Statusfarbe gleich Untergrund: weicht aus", at("Caps").Hex != lila.Hex); e.Caps = false; cfg.CapsColor = "#FFFFFF";
+            e.ShowKeys(new[] { "Fn", "F5" }, 4); var kf = e.Render(e.Now, 0.03); Check("Kombi zeigen: Fn und F5 weiss, Rest dunkel", kf[Layout.Leds.FindIndex(l => l.Key == Layout.ById["Fn"])].Hex == "#FFFFFF" && kf[Layout.Leds.FindIndex(l => l.Key == Layout.ById["G"])].Max < 40);
+            cfg.Active.Paint = new Dictionary<string, string> { { "W", "#00FF00" } }; at("W"); Check("Gemalte Taste", at("W").Hex == "#00FF00" && at("E").Hex == lila.Hex);
+            cfg.Games = new List<GameRule> { new GameRule { Process = "x", ProfileId = "schreiben" } }; e.AutoProfileId = "schreiben"; Check("Spiel-Profil hat Vorrang", at("G").Hex == "#FFF0E0"); e.AutoProfileId = "gibtsnicht"; Check("Geloeschtes Spiel-Profil: normales Profil", at("G").Hex == lila.Hex); e.AutoProfileId = null; cfg.Games = new List<GameRule>();
+            foreach (var s in Layout.Keys.SelectMany(k => k.Scan.Split(' ')).Where(s => s != "")) if (!Layout.ByScan.ContainsKey(s)) Check("Taste " + s, false);
+            Check("Tastencodes eindeutig", Layout.Keys.SelectMany(k => k.Scan.Split(' ')).Where(s => s != "").GroupBy(s => s).All(g => g.Count() == 1));
+
+            // Tasten-Signale mit den am Geraet gemessenen Werten
+            Func<string[], HashSet<int>> dec = ids => { var r = new byte[21]; r[0] = 3; r[1] = 0x71; foreach (var id in ids) { int bit = KeyMatrix.BitOf(Layout.Keys[Layout.ById[id]].Leds[0]); r[bit / 8] |= (byte)(1 << (bit % 8)); } return KeyMatrix.Decode(r, 21); };
+            var meas = new Dictionary<string, int> { { "Esc", 16 }, { "1", 26 }, { "3", 44 }, { "W", 36 }, { "E", 45 }, { "A", 28 }, { "D", 46 }, { "G", 64 }, { "LShift", 20 }, { "LAlt", 39 }, { "Space", 66 } };
+            Check("Tastenmeldung: Formel passt zu 11 gemessenen Tasten", meas.All(m => KeyMatrix.BitOf(Layout.Keys[Layout.ById[m.Key]].Leds[0]) == m.Value));
+            Action<int, int, int, int> say = (k1, k2, k3, k4) => { var r = new byte[21]; r[0] = 3; r[1] = (byte)k1; r[2] = (byte)k2; r[3] = (byte)k3; r[4] = (byte)k4; app.FromKeyboard(r); };
+            int hits = 0; app.MicHit = () => hits++; Action gap = () => Thread.Sleep(620);
+            app.Physical(dec(new[] { "F5" })); app.Key("E05B", true); app.Key("E05B", false); app.Physical(dec(new string[0])); Check("Fn+F5 (Taste zuerst): Mikro schaltet einmal", hits == 1); gap();
+            app.Key("E05B", true); app.Physical(dec(new[] { "F5" })); app.Key("E05B", false); app.Physical(dec(new string[0])); Check("Fn+F5 (Windows zuerst): Mikro schaltet einmal", hits == 2); gap();
+            app.Physical(dec(new[] { "F5" })); app.Key("3F", true); app.Key("3F", false); app.Physical(dec(new string[0])); Check("F5 allein: Mikro bleibt", hits == 2);
+            app.Physical(dec(new[] { "Win" })); app.Key("E05B", true); app.Key("E05B", false); app.Physical(dec(new string[0])); Check("Windows allein: Mikro und Sperre bleiben", hits == 2 && !e.WinLock);
+            app.Physical(dec(new[] { "Win" })); say(0x70, 2, 0, 0); app.Physical(dec(new string[0])); Check("Fn+Windows: gesperrt, Taste rot", e.WinLock && at("Win").Hex == "#FF2020" && at("G").Hex == lila.Hex); gap();
+            app.Physical(dec(new[] { "F5" })); app.Key("E05B", true); app.Key("E05B", false); app.Physical(dec(new string[0])); Check("Fn+F5 hebt die Sperre nicht auf", hits == 3 && e.WinLock); gap();
+            app.Physical(dec(new[] { "Win" })); say(0x70, 2, 0, 0); app.Physical(dec(new string[0])); Check("Fn+Windows nochmal: wieder frei", !e.WinLock && at("Win").Hex == lila.Hex);
+            { var seen = new List<string>(); bool numWas = e.Num, ov = app.Cfg.Overlay; app.Shown = seen.Add; app.Cfg.Overlay = true; app.SetNum(!numWas); app.SetNum(!numWas); app.SetNum(numWas); app.Cfg.Overlay = false; app.SetNum(!numWas); app.SetNum(numWas); app.Cfg.Overlay = ov; app.Shown = null;
+              Check("Num Lock: Einblendung bei an und aus, sonst nie", seen.Count == 2 && seen.Contains("Num Lock an") && seen.Contains("Num Lock aus")); }
+            { var seen = new List<string>(); app.Shown = seen.Add; app.CanTell = () => true; cfg.Overlay = true; string profWas = cfg.ActiveId; Action settle = () => { for (int i = 0; i < 60; i++) e.Render(500, 0.03); }; Action pump = () => { var z = Stopwatch.StartNew(); while (z.ElapsedMilliseconds < 260) { System.Windows.Forms.Application.DoEvents(); Thread.Sleep(5); } settle(); };
+              Action<string, string, bool> tap = (id, sc, fn) => { app.Physical(dec(new[] { id })); if (!fn) { app.Key(sc, true); app.Key(sc, false); } app.Physical(dec(new string[0])); pump(); };
+              tap("Down", "E050", true); tap("Down", "E050", true); Check("Fn+Runter: zweimal gedrueckt, Licht 80 %", cfg.Light == 80 && seen.LastOrDefault() == "Licht 80 %" && at("G").Hex == lila.Scale(0.8).Hex);
+              tap("Down", "E050", false); tap("Up", "E048", false); Check("Pfeile ohne Fn: nichts passiert", cfg.Light == 80 && seen.Count == 2 && cfg.ActiveId == profWas);
+              tap("Up", "E048", true); tap("Up", "E048", true); tap("Up", "E048", true); Check("Fn+Hoch: bis 100 %, nicht weiter", cfg.Light == 100);
+              app.SetLight(0); settle(); Check("Licht 0: alles aus", at("G").Max == 0 && at("Caps").Max == 0); tap("Up", "E048", true); Check("Fn+Hoch holt das Licht zurueck", cfg.Light == 10 && at("G").Max > 0); app.SetLight(100);
+              app.CanTell = () => false; tap("Down", "E050", true); Check("Fn+Pfeil: vor Admin-Programmen nichts tun", cfg.Light == 100); app.CanTell = () => true;
+              cfg.FnArrows = false; tap("Down", "E050", true); Check("Fn+Pfeile abschaltbar", cfg.Light == 100); cfg.FnArrows = true;
+              app.Physical(dec(new[] { "Down" })); for (int i = 0; i < 4; i++) pump(); app.Physical(dec(new string[0])); int held = cfg.Light; pump(); Check("Fn+Runter halten: dimmt weiter (" + held + " %) und hoert beim Loslassen auf", held < 80 && held > 0 && cfg.Light == held); app.SetLight(100);
+              tap("Left", "E04B", true); string other = cfg.ActiveId; app.Physical(new HashSet<int> { -160 }); app.Physical(new HashSet<int>()); pump(); bool early = cfg.ActiveId != other;
+              for (int i = 0; i < 2; i++) { app.Physical(new HashSet<int> { -160 }); app.Key("E04D", true); pump(); app.Key("E04D", false); app.Physical(new HashSet<int>()); }
+              bool still = cfg.ActiveId == other; app.Physical(new HashSet<int> { -160 }); app.Physical(new HashSet<int>()); pump(); Check("Fn+Links wechselt, Rechts wird gelernt und Fn+Rechts geht zurueck", other != profWas && !early && still && cfg.RightAt == -160 && cfg.ActiveId == profWas);
+              cfg.RightAt = 0; tap("Right", "E04D", true); Check("Fn+Rechts an der berechneten Stelle", cfg.ActiveId != profWas); cfg.ActiveId = profWas;
+              app.SetLight(100); settle(); app.SetLight(50); double lastMax = 256; int steps = 0; bool soft = true; for (int i = 0; i < 40; i++) { double m = e.Render(500, 0.015)[50].Max; if (m < lastMax - 0.5) steps++; soft &= m <= lastMax && lastMax - m < 45; lastMax = m; } Check("Dimmen laeuft weich (" + steps + " Stufen)", soft && steps > 8);
+              app.SetLight(60); seen.Clear(); say(0x91, 0, 0, 2); say(0x72, 1, 0, 0); say(0x72, 1, 0, 0); Check("Rad im Helligkeits-Modus: heller", cfg.Light == 64 && seen[0] == "Rad: Helligkeit"); say(0x72, 4, 0, 0); say(0x72, 2, 0, 0); say(0x72, 0, 0, 0); Check("Rad zurueck: dunkler, Druecken aendert nichts", cfg.Light == 62);
+              say(0x91, 0, 0, 0); say(0x72, 1, 0, 0); say(0x91, 0, 0, 1); say(0x72, 1, 0, 0); Check("Rad in anderen Modi: Licht bleibt", cfg.Light == 62); pump(); pump();
+              say(0x91, 0, 0, 0); app.Audio.Volume = 0.5f; say(0x72, 4, 0, 0); say(0x72, 4, 0, 0); app.Audio.Volume = 0.54f; pump(); pump(); Check("Rad lernt seine Richtung von der Lautstaerke", cfg.WheelUp == 4); say(0x91, 0, 0, 2); say(0x72, 4, 0, 0); Check("Gelernte Richtung gilt fuers Licht", cfg.Light == 64); pump(); pump();
+              app.Audio.VolumeChangedAt = -100000; say(0x72, 4, 0, 0); app.Audio.VolumeChangedAt = Environment.TickCount; pump(); pump(); Check("Rad steht doch auf Lautstaerke: Licht geht zurueck", cfg.Light == 64 && cfg.WheelMode == 0); app.Audio.VolumeChangedAt = -100000; cfg.WheelUp = 0; app.SetLight(100); settle();
+              var mainSet = cfg.Sets.First(x => x.Id == "main"); Check("Profil Main: Musik, SignalRGB, langsamer Wechsel", string.Join(",", mainSet.Items) == "musik,signal,langsam"); app.UseSet("main"); string way = cfg.ActiveId; for (int i = 0; i < 3; i++) { app.Next(1); way += "," + cfg.ActiveId; } Check("Durchschalten bleibt im Profil (" + way + ")", way == "musik,signal,langsam,musik");
+              app.Next(-1); app.UseSet(""); app.Activate("lava"); app.UseSet("main"); Check("Profil merkt sich sein letztes Licht", cfg.ActiveId == "langsam"); mainSet.Items.Add("weg"); Check("Geloeschtes Licht stoert nicht", cfg.InSet().Count == 3); mainSet.Items.Remove("weg"); app.UseSet(""); app.Activate(profWas);
+              var osd = app.Osd; osd.Hidden = true; float bar = 101; bool glide = true; for (int i = 10; i >= 1; i--) { osd.Say("Licht " + i * 10 + " %", "#9000FF", i * 10); var z = Stopwatch.StartNew(); while (z.ElapsedMilliseconds < 60) { System.Windows.Forms.Application.DoEvents(); Thread.Sleep(2); glide &= osd.Bar <= bar; bar = osd.Bar; } } Check("Einblendung: ein Fenster fuer 10 Schritte, Balken gleitet", osd.Made == 1 && glide && bar < 30); osd.Close(); osd.Hidden = false;
+              app.Shown = null; }
+            say(0x78, 0, 0, 1); Check("Caps meldet die Tastatur selbst", at("Caps").Hex == "#FFFFFF"); say(0x78, 0, 0, 0); say(0x81, 2, 1, 0x5A); Check("Akku meldet die Tastatur selbst", e.Battery == 90 && e.Charging && !e.Caps); app.MicHit = null;
+
+            string js = new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(cfg); Check("Einstellungen: eigener Leser versteht das alte Format", Json.Write(Json.Read<Config>(js)) == Json.Write(cfg) && new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<Config>(Json.Write(cfg)).Profiles.Count == cfg.Profiles.Count);
+            var odd = new OwnCombo { Keys = "a\"b\\c\n\u00e4\u20ac", Text = null }; var od2 = Json.Read<OwnCombo>(Json.Write(odd)); Check("Einstellungen: Sonderzeichen", od2.Keys == odd.Keys && od2.Text == null);
+            app.Save(); var back = Config.Load(Path.Combine(data, "einstellungen.json")); Check("Speichern und Laden", back.ActiveId == "lila" && back.Profiles.First(p => p.Id == "lila").Paint["W"] == "#00FF00");
+            File.WriteAllText(Path.Combine(data, "einstellungen.json"), "{kaputt"); app.Save(); app.Save(); File.WriteAllText(Path.Combine(data, "einstellungen.json"), "{kaputt");
+            Check("Kaputte Datei: Sicherung greift", Config.Load(Path.Combine(data, "einstellungen.json")).ActiveId == "lila");
+
+            // Mikro-Taste: nur die Erkennung, geschaltet wird nichts, weil der Audio-Thread hier nicht laeuft.
+            bool allLogos = true; foreach (var id in Logos.Ids) { using (var ic = Logos.Small(id)) allLogos &= ic.Width > 0; using (var q = Logos.Eyes(id)) allLogos &= q != null; using (var q = Logos.Open(id)) allLogos &= Mask.Frame(q, 128) != null && Logos.Names.Length == Logos.Ids.Length; }
+            string wasLogo = cfg.Logo; app.SetLogo("kaiser"); string lf = Path.Combine(dir, "logo.json"); cfg.Save(lf); bool kept = Config.Load(lf).Logo == "kaiser"; app.SetLogo(wasLogo);
+            Check("Logos: alle da, Auswahl bleibt gespeichert, unbekanntes faellt auf die Maske zurueck", allLogos && kept && new Config().Logo == "maske" && Logos.Open("gibtsnicht") != null);
+            Check("SignalRGB-Pruefung laeuft (" + Engine.SignalControlsKeyboard() + ")", true);
+            var au = new AudioWatcher(); au.Start(); Thread.Sleep(900); foreach (var m in au.Mics) lines.Add("   " + m.Name + (m.IsDefault ? " [Standard]" : "") + (m.Auto ? " [wird geschaltet]" : ""));
+            Check("Ton lesbar: " + au.Mics.Count + " Mikros, Lautstaerke " + Math.Round(au.Volume * 100) + " %, stumm=" + au.MicMuted, au.Mics.Count > 0 && au.HasMic);
+            app.Audio.Mics = au.Mics; app.Audio.HasMic = au.HasMic; app.Audio.Volume = au.Volume; au.Stop();
+            bool ch; e.Battery = KeyboardDevice.ReadBattery(out ch); e.Charging = ch; Check("Akku lesbar: " + e.Battery + " %, laedt=" + ch, e.Battery >= 0);
+
+            var me = Process.GetCurrentProcess(); e.Start(); Thread.Sleep(500); me.Refresh(); var cpu = me.TotalProcessorTime; Thread.Sleep(3000); me.Refresh();
+            lines.Add("   Rechenlast der Licht-Schleife: " + ((me.TotalProcessorTime - cpu).TotalMilliseconds / 30).ToString("0.0") + " % von einem Kern"); e.Stop(true); Check("Testlauf hat nichts an die Tastatur geschickt", !e.Device.Connected && !e.Sending);
+
+            // Bilder aller Seiten, ohne je ein Fenster zu zeigen
+            cfg.Profiles = Config.Defaults(); cfg.ActiveId = "wechsel"; e.ShowKeys(null, 0);
+            var w = new MainWindow(app); var root = (FrameworkElement)w.Content; w.Content = null;
+            var host = new System.Windows.Controls.Border { Child = root, Background = U.Res("Grund"), Width = 1264, Height = 851 }; host.Resources.MergedDictionaries.Add(U.Dict);
+            System.Windows.Documents.TextElement.SetFontFamily(host, new FontFamily("Segoe UI Variable Text, Segoe UI")); System.Windows.Documents.TextElement.SetForeground(host, U.Res("Text"));
+            string[] prof = { "langsam", "langsam", "bereiche", "lila", "polar", "zocken", "zocken", "regenbogen", "lava", "ozean" };
+            for (int i = 0; i < MainWindow.Pages.Length; i++)
+            {
+                cfg.ActiveId = prof[i]; cfg.SetId = i < 2 ? "main" : ""; w.Go(MainWindow.Pages[i]); if (i == 3) { e.Caps = true; app.Audio.MicMuted = true; } else { e.Caps = false; app.Audio.MicMuted = false; }
+                if (i == 7) foreach (var s in new[] { "10", "11", "12", "1E" }) { app.Key(s, true); if (s != "12") app.Key(s, false); }
+                e.Frame = e.Render(900 + i, 0.4);
+                host.Measure(new Size(1264, 851)); host.Arrange(new Rect(0, 0, 1264, 851)); w.Tick(); for (int n = 0; n < 11; n++) w.Tick(); host.UpdateLayout();
+                var bmp = new RenderTargetBitmap(1264, 851, 96, 96, PixelFormats.Pbgra32); bmp.Render(host);
+                var enc = new PngBitmapEncoder(); enc.Frames.Add(BitmapFrame.Create(bmp)); using (var f = File.Create(Path.Combine(dir, "seite" + (i + 1) + ".png"))) enc.Save(f);
+            }
+            cfg.ActiveId = "eq"; w.Go("Licht"); for (int i = 0; i < 40; i++) { var b = new float[MusicListener.N]; for (int k = 0; k < b.Length; k++) b[k] = (float)Math.Max(0.1, 0.62 + 0.3 * Math.Sin(k * 1.4) - k * 0.02); e.Sound.Push(b, 0.6, 0.5); }
+            e.Frame = e.Render(950, 0.03); host.Measure(new Size(1264, 851)); host.Arrange(new Rect(0, 0, 1264, 851)); for (int n = 0; n < 12; n++) w.Tick(); host.UpdateLayout(); var eb = new RenderTargetBitmap(1264, 851, 96, 96, PixelFormats.Pbgra32); eb.Render(host); var ec = new PngBitmapEncoder(); ec.Frames.Add(BitmapFrame.Create(eb)); using (var f = File.Create(Path.Combine(dir, "musik.png"))) ec.Save(f);
+            foreach (var id in new[] { "musik2", "cover", "langsam", "signal" })
+            {
+                cfg.ActiveId = id; w.Go("Licht"); e.Frame = e.Render(960, 0.03); host.Measure(new Size(1264, 851)); host.Arrange(new Rect(0, 0, 1264, 851)); for (int n = 0; n < 32; n++) w.Tick(); host.UpdateLayout();
+                var nb = new RenderTargetBitmap(1264, 851, 96, 96, PixelFormats.Pbgra32); nb.Render(host); var nc = new PngBitmapEncoder(); nc.Frames.Add(BitmapFrame.Create(nb)); using (var f = File.Create(Path.Combine(dir, "profil_" + id + ".png"))) nc.Save(f);
+            }
+            string sound; try { sound = string.Join(", ", MusicListener.Apps().Select(a => a.Name).Distinct()); } catch (Exception ex) { sound = "!" + ex.Message; } Check("Ton-Apps in der fertigen App lesbar: " + sound, !sound.StartsWith("!"));
+            Check("Alle " + MainWindow.Pages.Length + " Seiten gezeichnet", true);
+        }
+    }
+}

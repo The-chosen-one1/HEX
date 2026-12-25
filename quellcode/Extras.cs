@@ -176,7 +176,7 @@ namespace Cockpit
 
         // ---------- Spotify ----------
         public bool SpotifyWheel { get { return sure && Cfg.WheelMode == 3 && Cfg.WheelFn == "spotify" && !WheelPaused; } }
-        bool WheelPaused { get { return InGame && (Cfg.WheelFn == "spotify" ? !Cfg.WheelGame : Cfg.KeysPause); } }
+        bool WheelPaused { get { return InGame && !Cfg.WheelGame; } }
         int spotSteps, spotBusy;
         public void Spot(string what)
         {

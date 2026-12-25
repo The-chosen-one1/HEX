@@ -89,7 +89,7 @@ namespace Cockpit
         {
             sink = new Sink(this); saveTimer = new Timer { Interval = 600 }; saveTimer.Tick += (o, e) => { saveTimer.Stop(); Cfg.Save(cfgFile); };
             Audio.MicChanged += m => Post(() => { if (Cfg.Overlay) Osd.Say(m ? "Mikro stumm" : "Mikro an", m ? "#FF3040" : "#30E080"); }); Audio.Start();
-            ReadLocks(true); Engine.Start(); BuildTray(); ApplyHotkeys(); ApplyRules(); ReadBattery(null); ReadState(); Catch.Pressed = d => Post(() => MousePress(d)); Player.Held = x => { int k; return Layout.ById.TryGetValue(x.Key, out k) && phys.Contains(k); };
+            ReadLocks(true); Engine.Start(); BuildTray(); ApplyHotkeys(); ApplyRules(); ReadBattery(null); ReadState(); Catch.Pressed = d => Post(() => MousePress(d)); Player.Held = x => KeyTools.Keys(x.Key).All(id => phys.Contains(Layout.ById[id])) && x.Key != ""; Player.Touched = x => KeyTools.Keys(x.Key).Any(id => phys.Contains(Layout.ById[id]));
             matrix.Changed += s => Post(() => Physical(s)); matrix.Status += r => { if (r[1] == 0x72 && r[2] != 0) Catch.Tick(r[2] == 2); Post(() => FromKeyboard(r)); }; matrix.Start(); if (Program.Probe == null) ThreadPool.QueueUserWorkItem(o => Rename());
             slow = new Timer { Interval = 1000 }; slow.Tick += (o, e) => Slow(); slow.Start(); if (Program.Probe != null) { var t = new Timer { Interval = 3000 }; t.Tick += (o, e) => Log.Write("Probe: hoert " + Engine.Music.Hearing + ", Pegel " + Engine.Music.Now.Level.ToString("0.00") + ", Schläge " + Engine.Music.Now.Beats + ", Drops " + Engine.Music.Now.Drops + ", Cover " + (Engine.Cover.Colors == null ? "-" : string.Join(" ", Engine.Cover.Colors.Select(z => z.Hex))) + ", Bild " + Engine.Sound.Scene + ", Signal " + Engine.Signal.Count + " frisch " + Engine.Signal.Fresh + ", Balken " + string.Join(" ", Engine.Music.Now.Bands.Select(x => ((int)(x * 9)).ToString()))); t.Start(); }
             ThreadPool.RegisterWaitForSingleObject(show, (o, t) => Post(Open), null, -1, false);
@@ -170,7 +170,7 @@ namespace Cockpit
             protected override void WndProc(ref Message m)
             {
                 if (m.Msg == 0x8001) { Action a = null; lock (jobs) if (jobs.Count > 0) a = jobs.Dequeue(); try { if (a != null) a(); } catch (Exception ex) { Log.Write("Fehler: " + ex); } return; }
-                if (m.Msg == 0x0312) { int id = m.WParam.ToInt32(); if (id < 3) app.Next(id == 1 ? -1 : 1); else if (id >= 100) app.RuleHit(id - 100); return; }
+                if (m.Msg == 0x0312) { int id = m.WParam.ToInt32(); if (id < 3) app.Next(id == 1 ? -1 : 1); else if (id >= 100) app.RuleHit(id - 100); else if (id >= 60) app.Caught(id - 60); return; }
                 if (m.Msg == 0x00FF) Raw(m.LParam);
                 base.WndProc(ref m);
             }
@@ -207,7 +207,7 @@ namespace Cockpit
             if (isDown) { int a = Array.IndexOf(ArrowScans, scan); if (a >= 0) arrowSeen[a] = Environment.TickCount; if (a == 3 && held.Count == 0) After(25, LearnRight); }
             if ((scan == "3A" || scan == "45") && isDown && sink != null) After(40, () => ReadLocks(false));
             int k; if (Layout.ByScan.TryGetValue(scan, out k)) { if (isDown) Engine.KeyDown(k); if (KeySeen != null) KeySeen(k, isDown); }
-            bool fresh = isDown ? held.Add(scan) : held.Remove(scan);
+            bool fresh = isDown ? held.Add(scan) : held.Remove(scan); if (fresh) Chords(isDown);
             if (learning != null)
             {
                 if (isDown) learnMax.Add(scan);
@@ -256,17 +256,46 @@ namespace Cockpit
 
         // ---------- Eigene Tasten ----------
         public readonly KeyPlayer Player = new KeyPlayer(); public Action<string, bool> Recording; public readonly HashSet<string> Refused = new HashSet<string>(); int rulesOn; public bool InGame;
-        public bool KeysAsleep { get { return Recording != null || InGame && Cfg.KeysPause; } }
+        public bool KeysAsleep { get { return Recording != null; } }
+        bool Awake(KeyRule x) { return x.On && !KeysAsleep && (x.Game || !InGame) && !KeyTools.Empty(x) && KeyTools.Problem(x.Key, x.Mods) == null; }
         public void ApplyRules()
         {
+            chords = Cfg.Rules.Where(x => Awake(x) && KeyTools.Keys(x.Key).Length > 1).ToList(); chordOn = null; Swallow(new List<KeyValuePair<KeyRule, string>>());
             if (sink == null) return; for (int i = 0; i < rulesOn; i++) Native.UnregisterHotKey(sink.Handle, 100 + i); rulesOn = 0; Refused.Clear(); if (KeysAsleep) return; rulesOn = Cfg.Rules.Count;
             for (int i = 0; i < Cfg.Rules.Count; i++)
             {
-                var x = Cfg.Rules[i]; if (!x.On || KeyTools.Empty(x) || KeyTools.Problem(x.Key, x.Mods) != null) continue; int vk = KeyTools.Vk(x.Key);
+                var x = Cfg.Rules[i]; if (!Awake(x) || KeyTools.Keys(x.Key).Length > 1) continue; int vk = KeyTools.Vk(x.Key);
                 if (vk == 0 || !Native.RegisterHotKey(sink.Handle, 100 + i, (uint)(x.Mods | (x.Kind == "tasten" || x.Value == "louder" || x.Value == "quieter" ? 0 : 0x4000)), (uint)vk)) Refused.Add(x.Id);
             }
         }
-        public void RuleHit(int i) { if (i < Cfg.Rules.Count && !KeysAsleep) Run(Cfg.Rules[i]); }
+        public void RuleHit(int i)
+        {
+            if (i >= Cfg.Rules.Count || !Awake(Cfg.Rules[i])) return; var x = Cfg.Rules[i];
+            if (chordOn != null) return; var c = Missing().FirstOrDefault(z => z.Value == x.Key && z.Key.Mods == x.Mods); if (c.Key != null) ChordHit(c.Key); else { Send.Mask(); Run(x); }     // Alt + M + Q geht vor Alt + Q
+        }
+
+        // Kombis mit mehreren normalen Tasten, zum Beispiel Alt + M + Q. Windows kennt nur eine Taste pro Kuerzel, darum zaehlt HEX selbst mit, was gehalten wird.
+        // Fehlt nur noch eine Taste, wird genau die kurz als Kuerzel angemeldet, damit sie nicht zusaetzlich im Programm vorne landet.
+        List<KeyRule> chords = new List<KeyRule>(); string chordOn; List<string> caught = new List<string>();
+        int HeldMods() { int m = 0; foreach (var h in held) m |= KeyTools.ModOfScan(h); return m; }
+        List<string> HeldKeys() { int k; return held.Where(h => KeyTools.ModOfScan(h) == 0).Select(h => Layout.ByScan.TryGetValue(h, out k) ? Layout.Keys[k].Id : h).ToList(); }
+        List<KeyValuePair<KeyRule, string>> Missing()
+        {
+            var r = new List<KeyValuePair<KeyRule, string>>(); if (chords.Count == 0) return r; int m = HeldMods(); var h = HeldKeys();
+            foreach (var x in chords) { if (x.Mods != m) continue; var l = KeyTools.Keys(x.Key); if (h.Count == l.Length - 1 && h.All(l.Contains)) r.Add(new KeyValuePair<KeyRule, string>(x, l.First(z => !h.Contains(z)))); } return r;
+        }
+        void Chords(bool fresh)
+        {
+            if (chords.Count == 0) return; int m = HeldMods(); var h = HeldKeys(); var full = chords.FirstOrDefault(x => x.Mods == m && KeyTools.Keys(x.Key).Length == h.Count && KeyTools.Keys(x.Key).All(h.Contains));
+            if (full != null) { if (fresh) ChordHit(full); return; } if (chordOn != null && !chords.Any(x => x.Id == chordOn && KeyTools.Keys(x.Key).All(h.Contains))) chordOn = null; Swallow(Missing());
+        }
+        void ChordHit(KeyRule x) { if (chordOn != null) return; chordOn = x.Id; Send.Mask(); Run(x); }
+        void Swallow(List<KeyValuePair<KeyRule, string>> want)
+        {
+            var now = want.Select(w => w.Key.Mods + " " + w.Value).Distinct().Take(20).ToList(); if (now.SequenceEqual(caught)) return;
+            if (sink != null) { for (int i = 0; i < caught.Count; i++) Native.UnregisterHotKey(sink.Handle, 60 + i); for (int i = 0; i < now.Count; i++) Native.RegisterHotKey(sink.Handle, 60 + i, (uint)int.Parse(now[i].Split(' ')[0]), (uint)KeyTools.Vk(now[i].Split(' ')[1])); } caught = now;
+        }
+        void Caught(int i) { if (i >= caught.Count) return; string w = caught[i]; var c = Missing().FirstOrDefault(z => z.Key.Mods + " " + z.Value == w); if (c.Key != null) ChordHit(c.Key); }
         public Action<string> Did;                  // nur fuer den Selbsttest
         public void Run(KeyRule x)
         {

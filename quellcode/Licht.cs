@@ -46,7 +46,7 @@ namespace Cockpit
     {
         public List<LightSet> Sets { get; set; } public string SetId { get; set; } public string Logo { get; set; }     // SetId leer = alle Lichter
         public bool WheelLight { get; set; } public int WheelMode { get; set; } public int WheelUp { get; set; }     // Modus: 0 Lautstaerke, 1 Musik, 2 Helligkeit, 3 Scrollen, -1 unbekannt. Up: 4 = Richtung getauscht
-        public List<KeyRule> Rules { get; set; } public bool KeysPause { get; set; }     // eigene Tasten, im Spiel aus
+        public List<KeyRule> Rules { get; set; } public bool KeysPause { get; set; }     // KeysPause: alter Schalter fuer alle, jetzt hat jede Taste ihren eigenen (KeyRule.Game)
         public string WheelFn { get; set; } public string WheelA { get; set; } public string WheelB { get; set; }     // eigene Rad-Funktion, A hoch, B runter
         public bool FwOn { get; set; } public string FwOwn { get; set; } public string FwNew { get; set; } public string FwSeen { get; set; } public string FwDay { get; set; }     // Firmware: melden, eigene, neueste, schon gemeldet, naechster Blick
         public int Tap { get; set; } public bool TapOn { get; set; } public string TapColor { get; set; } public bool TapFlash { get; set; } public int TapBack { get; set; }     // Speed Tap: -1 unbekannt, 0 aus, 1 an. TapOn = Farbe dauerhaft, TapFlash = nur kurz beim Umschalten, TapBack = Stand vor dem Spiel
@@ -159,7 +159,7 @@ namespace Cockpit
             if (c.Stand < 6) { foreach (var p in c.Profiles) if (p.Id == "musik2" && p.MusicStyle == "Show") p.MusicStyle = "Live"; c.Stand = 6; }
             if (c.Sets == null) c.Sets = new List<LightSet>(); foreach (var s in c.Sets) if (s.Items == null) s.Items = new List<string>();
             if (c.Stand < 7) { bool known = c.Profiles.Any(p => p.Id == "langsam"); c.Sets.Add(new LightSet { Id = "main", Name = "Main", Items = new List<string> { "musik", "signal", "langsam" }.Where(i => c.Profiles.Any(p => p.Id == i)).ToList() }); if (old && known) c.SetId = "main"; c.Stand = 7; }
-            if (c.Rules == null) c.Rules = new List<KeyRule>(); c.Rules.RemoveAll(x => x == null || !Layout.ById.ContainsKey(x.Key ?? "") && !(x.Kind == "makro" && string.IsNullOrEmpty(x.Key))); foreach (var x in c.Rules) if (x.Key == null) x.Key = "";
+            if (c.Rules == null) c.Rules = new List<KeyRule>(); c.Rules.RemoveAll(x => x == null || KeyTools.Keys(x.Key).Any(k => !Layout.ById.ContainsKey(k)) || KeyTools.Keys(x.Key).Length == 0 && x.Kind != "makro"); if (!c.KeysPause) { foreach (var x in c.Rules) x.Game = true; c.KeysPause = true; } foreach (var x in c.Rules) if (x.Key == null) x.Key = "";
             if (c.MicCombo == null || c.MicCombo.Count == 0) c.MicCombo = new List<string> { "E05B", "38", "32" };   // Win + Alt + M
             foreach (var p in c.Profiles) { if (p.Paint == null) p.Paint = new Dictionary<string, string>(); if (p.Colors == null || p.Colors.Count == 0) p.Colors = new List<string> { "#9000FF" }; }
             return c;

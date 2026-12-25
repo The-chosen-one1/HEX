@@ -63,11 +63,11 @@ namespace Cockpit
 
             View.Painted += k => { if (Page != "Malen") PickKey(k); else PaintKeys(new[] { Layout.Keys[k].Id }); }; View.PaintDone += () => { if (Page != "Malen") { PickDone(); return; } app.Save(); Go("Malen"); };
             View.Pressed = down.Contains; View.CapsOn = () => en.Caps; View.WinOn = () => en.WinLock; View.NumOn = () => en.Num; View.WheelMode = () => app.WheelNow == "" ? -1 : cfg.WheelMode; View.MuteOn = () => audio.HasMic && audio.MicMuted;
-            timer.Interval = TimeSpan.FromMilliseconds(40); timer.Tick += (o, e) => Tick();
+            timer.Interval = TimeSpan.FromMilliseconds(40); timer.Tick += (o, e) => SafeTick();
             IsVisibleChanged += (o, e) => { if (IsVisible) timer.Start(); else timer.Stop(); };
             SourceInitialized += (o, e) => { int on = 1; var h = new WindowInteropHelper(this).Handle; Native.DwmSetWindowAttribute(h, 20, ref on, 4);
                 int bg = 0x1A1818, line = 0x322E2E; Native.DwmSetWindowAttribute(h, 35, ref bg, 4); Native.DwmSetWindowAttribute(h, 34, ref line, 4); };   // Titelleiste in derselben Farbe
-            Closing += (o, e) => { StopGrab(); if (!ReallyClose) { e.Cancel = true; Hide(); app.ToBackground(); } };
+            Closing += (o, e) => { KeepDraft(); StopGrab(); if (!ReallyClose) { e.Cancel = true; Hide(); app.ToBackground(); } };
             StateChanged += (o, e) => { if (WindowState == WindowState.Minimized) timer.Stop(); else timer.Start(); };
             // Im Tastentest sollen Leertaste, Enter und Tab nichts anklicken
             PreviewKeyDown += (o, e) => { if ((Page == "Tastentest" || app.Recording != null) && e.SystemKey != System.Windows.Input.Key.F4) e.Handled = true; };
@@ -88,6 +88,9 @@ namespace Cockpit
             wpf.Run();
         }
 
+        // Ein Fehler im Takt wuerde den Timer fuer immer anhalten, dann friert das ganze Bild ein. Darum faengt ihn der Takt selbst ab.
+        public void SafeTick() { try { Tick(); } catch (Exception ex) { onTick = null; Log.Write("Anzeige: " + ex); } }
+        public Action OnTick { get { return onTick; } set { onTick = value; } }     // Selbsttest
         public void Tick()
         {
             View.Frame = en.Frame; View.Refresh();
@@ -125,7 +128,7 @@ namespace Cockpit
         {
             foreach (var x in scrolls) offsets[x.Key] = x.Value.VerticalOffset; scrolls.Clear(); minis.Clear();
             bool fresh = page != Page || host.Content == null; if (fresh) offsets.Clear();
-            if (page != Page) { StopGrab(); draft = page == "Tasten" ? draft : null; undo = null; storeSaid = ""; bit = -1; wanted = null; if (later != null) later.Stop(); }
+            if (page != Page) { KeepDraft(); StopGrab(); draft = page == "Tasten" ? draft : null; undo = null; storeSaid = ""; bit = -1; if (later != null) later.Stop(); }
             Page = page; onTick = null; if (page == "Rad" && fresh || page == "Spiele" && fresh) app.ReadState(); bool keys = page == "Tasten" || page == "Makros"; FrameworkElement body = null; if (page == "Makros") body = MacroPage(); View.CanPaint = page == "Malen" || page == "Tasten" || page == "Makros" && macro != null; View.Hand = keys; View.Tested = page == "Tastentest" ? tested : keys ? MarkedKeys() : null;
             nav.Children.Clear();
             for (int i = 0; i < Pages.Length; i++)

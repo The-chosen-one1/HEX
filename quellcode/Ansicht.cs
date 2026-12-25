@@ -312,13 +312,14 @@ namespace Cockpit
             {
                 if (outer[k] == null) continue; bool down = Pressed != null && Pressed(k), done = Tested != null && Tested.Contains(k); if (!down && !done) continue; var lit = new SolidColorBrush(Ink(col[k])); lit.Freeze(); Geometry g;
                 if (down) { dc.DrawGeometry(Side, null, outer[k]); dc.PushTransform(new TranslateTransform(0, u * 0.05)); Cap(dc, k, true); if (labels.TryGetValue(k, out g)) dc.DrawGeometry(lit, null, g); }
-                if (done) { var t = top[k].Bounds; dc.DrawEllipse(lit, null, new Point(t.Right - u * 0.1, t.Top + u * 0.1), u * 0.05, u * 0.05); }
+                if (done && Hand) { dc.DrawGeometry(null, Mark, outer[k]); } else if (done) { var t = top[k].Bounds; dc.DrawEllipse(lit, null, new Point(t.Right - u * 0.1, t.Top + u * 0.1), u * 0.05, u * 0.05); }
                 if (down) dc.Pop();
             }
             if (CapsOn != null && CapsOn()) dc.DrawGeometry(Brushes.White, null, stripText[1]); if (WinOn != null && WinOn()) dc.DrawGeometry(Brushes.White, null, stripText[4]); if (NumOn != null && NumOn()) dc.DrawGeometry(Brushes.White, null, stripText[0]);
             int wm = WheelMode == null ? -1 : WheelMode(); if (wm >= 0 && wm < 4) dc.DrawGeometry(Brushes.White, null, stripText[5 + wm]);
             if (MuteOn != null && MuteOn()) dc.DrawEllipse(Red, null, new Point(strip.X + strip.Width / 2, strip.Y + u * 1.757), u * 0.07, u * 0.035);
         }
+        static readonly Pen Mark = Frozen(new Pen(Brushes.White, 2.4)); static Pen Frozen(Pen p) { p.Freeze(); return p; }
         static readonly Brush Red = U.Brush("#FF7A2A"), StripDim = U.Brush("#8C8C93"), StripTop = U.Brush("#333337");
 
         int Hit(Point p)

@@ -12,7 +12,7 @@ namespace Cockpit
     public class KeyRule
     {
         public string Id { get; set; } public string Key { get; set; } public int Mods { get; set; } public string Kind { get; set; } public string Value { get; set; }
-        public int Repeat { get; set; } public bool Fast { get; set; } public int Gap { get; set; } public string Name { get; set; } public bool On { get; set; }
+        public int Repeat { get; set; } public bool Fast { get; set; } public int Gap { get; set; } public string Name { get; set; } public bool On { get; set; } public bool Game { get; set; }     // Game: geht auch in Spielen, sonst greift der Spielblocker
         public KeyRule() { Id = Guid.NewGuid().ToString("N").Substring(0, 8); Key = ""; Kind = "aktion"; Value = ""; Name = ""; Repeat = 1; On = true; }
         public KeyRule Copy() { return (KeyRule)MemberwiseClone(); }
     }
@@ -38,22 +38,35 @@ namespace Cockpit
             {"LShift","Umschalt"},{"RShift","Umschalt rechts"},{"LCtrl","Ctrl"},{"RCtrl","Ctrl rechts"},{"LAlt","Alt"},{"AltGr","Alt Gr"},{"NEnter","Num Enter"},{"Num","Num"} };
         public static string Name(string id) { string n; if (Names.TryGetValue(id, out n)) return n; return id.Length == 2 && id[0] == 'N' ? "Num " + id[1] : id; }
         public static string Combo(string ids) { return string.Join(" + ", ids.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Select(Name)); }
-        public static string Trigger(KeyRule r) { return string.Join(" + ", ModNames.Where(m => (r.Mods & int.Parse(m[0])) != 0).Select(m => m[1]).Concat(new[] { r.Key == "" ? "?" : Name(r.Key) })); }
+        public static string Trigger(KeyRule r) { return string.Join(" + ", ModNames.Where(m => (r.Mods & int.Parse(m[0])) != 0).Select(m => m[1]).Concat(r.Key == "" ? new[] { "…" } : Keys(r.Key).Select(Name))); }
+
+        // Key kann mehrere Tasten enthalten, zum Beispiel "M Q" fuer Alt + M + Q
+        public static string[] Keys(string key) { return (key ?? "").Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries); }
+        public static bool Same(KeyRule r, string key, int mods) { return r.Mods == mods && Keys(r.Key).OrderBy(x => x).SequenceEqual(Keys(key).OrderBy(x => x)); }
+        static int ModBit(string id) { return id == "LAlt" ? 1 : id == "LCtrl" || id == "RCtrl" ? 2 : id == "AltGr" ? 3 : id == "LShift" || id == "RShift" ? 4 : id == "Win" ? 8 : 0; }
+        public static void Set(KeyRule r, string combo) { r.Mods = 0; r.Key = ""; foreach (var id in Keys(combo)) if (IsMod(id)) r.Mods |= ModBit(id); else if (Keys(r.Key).Length < 3) r.Key = (r.Key + " " + id).Trim(); }
+        // Klick im Bild: Taste kommt dazu, nochmal klicken nimmt sie wieder weg
+        public static void Toggle(KeyRule r, string id)
+        {
+            if (IsMod(id)) { int b = ModBit(id); r.Mods = (r.Mods & b) == b ? r.Mods & ~b : r.Mods | b; return; }
+            var l = Keys(r.Key).ToList(); if (!l.Remove(id)) { if (l.Count == 3) l.RemoveAt(2); l.Add(id); } r.Key = string.Join(" ", l);
+        }
+        public static int ModOfScan(string s) { return s == "38" ? 1 : s == "1D" || s == "E01D" ? 2 : s == "E038" ? 3 : s == "2A" || s == "36" ? 4 : s == "E05B" || s == "E05C" ? 8 : 0; }
 
         // Allein belegen darf man nur Tasten, die beim Schreiben nicht fehlen
         static readonly HashSet<string> Solo = new HashSet<string>("F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 Ins Del PgUp PgDn ^ # <".Split(' '));
-        // Zum Schreiben noetige Tasten bekommen von allein passende Zusatztasten
-        public static int AutoMods(string key) { foreach (int m in new[] { 0, 3, 6 }) if (Problem(key, m) == null) return m; return 0; }
         const string OnAltGr = " Q E M 2 3 7 8 9 0 ß + < ";
         public static string Problem(string key, int mods)
         {
-            if (key == "") return "Wähl zuerst eine Taste aus.";
-            if (key == "Fn" || key == "Logo") return "Diese Taste meldet sich nicht beim PC. Nimm eine andere.";
-            if (IsMod(key)) return "Diese Taste geht nur zusammen mit einer anderen. Klick zuerst eine normale Taste an.";
-            if (key == "NEnter" || key == "Num" || key == "Caps" || key == "Esc") return "Diese Taste lässt sich nicht belegen. Nimm eine andere.";
-            bool pad = key.Length == 2 && key[0] == 'N'; if ((mods & ~4) == 0 && !Solo.Contains(key) && !pad) return "Die brauchst du zum Schreiben. Nimm eine Zusatztaste dazu, zum Beispiel Ctrl.";
-            if ((mods & 3) == 3 && OnAltGr.Contains(" " + key + " ")) return "Ctrl + Alt ist dasselbe wie Alt Gr. Damit würde dir ein Zeichen wie @ oder € fehlen.";
-            if (mods == 1 && (key == "Tab" || key == "F4")) return "Diese Kombi braucht Windows selbst."; return null;
+            var l = Keys(key); if (l.Length == 0) return mods == 0 ? "Es fehlt noch die Kombi." : "Es fehlt noch eine normale Taste dazu, zum Beispiel " + Trigger(new KeyRule { Mods = mods, Key = "M" }) + ".";
+            foreach (var k in l)
+            {
+                if (k == "Fn" || k == "Logo") return "Fn und das Logo melden sich nicht beim PC. Nimm eine andere Taste.";
+                if (IsMod(k) || k == "NEnter" || k == "Num" || k == "Caps" || k == "Esc") return Name(k) + " lässt sich nicht belegen. Nimm eine andere Taste.";
+            }
+            if ((mods & ~4) == 0 && l.Any(k => !Solo.Contains(k) && !(k.Length == 2 && k[0] == 'N'))) return "Damit könntest du nicht mehr normal schreiben. Nimm Ctrl, Alt oder Win dazu.";
+            if ((mods & 3) == 3 && l.Length == 1 && OnAltGr.Contains(" " + key + " ")) return "Ctrl + Alt ist dasselbe wie Alt Gr. Damit würde dir ein Zeichen wie @ oder € fehlen.";
+            if (mods == 1 && (l.Contains("Tab") || l.Contains("F4"))) return "Diese Kombi braucht Windows selbst."; return null;
         }
 
         [DllImport("user32.dll")] static extern int MapVirtualKey(int code, int kind);
@@ -148,6 +161,9 @@ namespace Cockpit
         }
         // Unbelegte Taste: Windows erlaubt danach, ein Fenster nach vorne zu holen
         public static void Nudge() { Out(new[] { Virtual(0xE8, true), Virtual(0xE8, false) }); }
+        public static bool ModsDown { get { return new[] { 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C }.Any(v => IsDown(v)); } }
+        // Alt oder Win allein wuerde sonst beim Loslassen ein Menue aufmachen
+        public static void Mask() { if (IsDown(0xA4) || IsDown(0xA5) || IsDown(0x5B) || IsDown(0x5C)) Nudge(); }
         // Noch gehaltene Zusatztasten loslassen, sonst wird aus „a“ zum Beispiel Ctrl + A
         public static void FreeMods()
         {
@@ -168,7 +184,7 @@ namespace Cockpit
         public string Playing { get { return now; } }
         public bool Recent { get { return now != null || unchecked(Environment.TickCount - ended) < 80; } }
         public Func<IntPtr> Front = Native.GetForegroundWindow;
-        public void Stop() { run++; } public Func<KeyRule, bool> Held = x => false;
+        public void Stop() { run++; } public Func<KeyRule, bool> Held = x => false, Touched = x => false;
         public void Play(KeyRule r)
         {
             lock (gate)
@@ -180,6 +196,8 @@ namespace Cockpit
         bool Wait(int ms, int me) { while (ms > 0 && run == me) { int s = Math.Min(20, ms); Thread.Sleep(s); ms -= s; } return run == me; }
         void Work(KeyRule r, int me)
         {
+            // Erst warten, bis die Kombi losgelassen ist. Sonst mischen sich die gehaltenen Tasten in den Text.
+            if (r.Mods != 0 && r.Key != "" && !(r.Kind == "makro" && r.Repeat < 0)) { int t0 = Environment.TickCount; while ((Touched(r) || Send.ModsDown) && unchecked(Environment.TickCount - t0) < 1500) { if (run != me) return; Thread.Sleep(5); } }
             Send.FreeMods();
             if (r.Kind == "text") { foreach (char c in r.Value ?? "") { if (run != me) return; Send.Text(c); Thread.Sleep(4); } return; }
             var steps = r.Kind == "makro" ? KeyTools.Read(r.Value) : Press(r.Value); if (steps.Count == 0) return;

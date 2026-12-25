@@ -162,8 +162,8 @@ namespace Cockpit
             public Sink(App a)
             {
                 app = a; CreateHandle(new CreateParams { Parent = new IntPtr(-3), Caption = "TastaturCockpitKern" }); h = Handle;
-                var d = new[] { new Native.RawDevice { Page = 1, Usage = 6, Flags = 0x100, Target = h } };
-                if (!Native.RegisterRawInputDevices(d, 1, Marshal.SizeOf(typeof(Native.RawDevice)))) Log.Write("Tasten-Erkennung nicht verfuegbar: " + Marshal.GetLastWin32Error());
+                var d = new[] { new Native.RawDevice { Page = 1, Usage = 6, Flags = 0x100, Target = h }, new Native.RawDevice { Page = 12, Usage = 1, Flags = 0x100, Target = h } };     // Tasten und Medientasten
+                if (!Native.RegisterRawInputDevices(d, d.Length, Marshal.SizeOf(typeof(Native.RawDevice)))) Log.Write("Tasten-Erkennung nicht verfuegbar: " + Marshal.GetLastWin32Error());
             }
             public void Post(Action a) { lock (jobs) jobs.Enqueue(a); Native.PostMessage(h, 0x8001, IntPtr.Zero, IntPtr.Zero); }
             protected override void WndProc(ref Message m)
@@ -176,7 +176,9 @@ namespace Cockpit
             readonly IntPtr buf = Marshal.AllocHGlobal(512);
             void Raw(IntPtr l)
             {
-                int head = 8 + 2 * IntPtr.Size, size = 512; if (Native.GetRawInputData(l, 0x10000003, buf, ref size, head) <= 0 || Marshal.ReadInt32(buf) != 1) return;
+                int head = 8 + 2 * IntPtr.Size, size = 512; if (Native.GetRawInputData(l, 0x10000003, buf, ref size, head) <= 0) return;
+                if (Marshal.ReadInt32(buf) == 2 && Marshal.ReadInt32(buf, head) >= 3 && Marshal.ReadByte(buf, head + 8) == 1) { int a = Marshal.ReadByte(buf, head + 9), b = Marshal.ReadByte(buf, head + 10); if ((b & 6) != 0) app.WheelMedia(0); else if ((a & 0xC0) != 0) app.WheelMedia(1); }
+                if (Marshal.ReadInt32(buf) != 1) return;
                 int make = (ushort)Marshal.ReadInt16(buf, head), flags = Marshal.ReadInt16(buf, head + 2), vk = (ushort)Marshal.ReadInt16(buf, head + 6);
                 if (vk == 255 || make == 0) return;                       // kuenstliche Zwischenmeldungen
                 app.Key(((flags & 2) != 0 ? "E0" : "") + (make & 0x7F).ToString("X2"), (flags & 1) == 0);
@@ -250,25 +252,33 @@ namespace Cockpit
             Cfg.Light = Math.Max(0, Math.Min(100, v)); Engine.Nudge(); if (saveTimer != null) SaveSoon(); if (!Cfg.Overlay) return;
             string t = Cfg.Light == 0 ? "Licht aus" : "Licht " + Cfg.Light + " %"; if (Shown != null) Shown(t); else if (sink != null) Osd.Say(t, Cfg.Active.Colors[0], Cfg.Light);
         }
-        // Rad: 72 01 und 72 04 sind Rasten in die beiden Richtungen, 91 meldet den Modus nach dem Knopf daneben.
-        public static readonly string[] WheelNames = { "Rad: Lautstärke", "Rad: Musik", "Rad: Helligkeit", "Rad: eigener Modus" };
-        long wheelAt = -100000; int wheelRun; float wheelVolume;
+        // Rad, am Geraet gemessen: 72 01 = hoch, 72 04 = runter. 91 nennt den Modus, aber nur in dem Moment, in dem der Knopf daneben gedrueckt wird.
+        // Deshalb zaehlt, was dazu kommt: Lautstaerke-Modus schickt bei jeder Raste eine Medientaste, Musik-Modus etwa alle 0,25 s, die beiden anderen nie.
+        public static readonly string[] WheelNames = { "Rad: Lautstärke", "Rad: Musik", "Rad: Helligkeit", "Rad: Helligkeit (eigener Modus)" };
+        long wheelAt = -100000, mediaAt = -100000; int wheelLight, mediaKind, alone;
+        public void WheelMedia(int kind) { mediaKind = kind; mediaAt = Environment.TickCount; }
+        bool WithMedia { get { if (Within(mediaAt, mediaKind == 1 ? 700 : 160)) return true; if (!Within(Audio.VolumeChangedAt, 160)) return false; mediaKind = 0; return true; } }
         void Wheel(int code)
         {
             if (code != 1 && code != 4) return;
-            bool start = !Within(wheelAt, 400); int at = Environment.TickCount; wheelAt = at; if (start) { wheelRun = code; wheelVolume = Audio.Volume; } else if (code != wheelRun) wheelRun = 0;
-            if (Cfg.WheelMode == 0 && Cfg.WheelUp == 0 && start) After(300, () =>
+            if (!Within(wheelAt, 400)) { wheelLight = Cfg.Light; alone = 0; } wheelAt = Environment.TickCount;
+            bool dim = Cfg.WheelMode >= 2; if (dim) Dim(code);
+            After(60, () =>
             {
-                float d = Audio.Volume - wheelVolume; if (Cfg.WheelUp == 0 && wheelRun == code && Math.Abs(d) > 0.01f) { Cfg.WheelUp = d > 0 ? code : 5 - code; Save(); }     // Richtung von der Lautstaerke abschauen
+                if (WithMedia) { alone = 0; if (Cfg.WheelMode >= 2 && dim && Cfg.Light != wheelLight) SetLight(wheelLight); Cfg.WheelMode = mediaKind; return; }
+                if (dim) return; if (Cfg.WheelMode >= 2) { Dim(code); return; }
+                if (Cfg.WheelMode < 0 || ++alone >= 3) { Cfg.WheelMode = 2; Dim(code); }
             });
-            if (Cfg.WheelMode != 2 || !Cfg.WheelLight || !Cfg.LightOn) return;
-            int was = Cfg.Light; SetLight(was + (code == (Cfg.WheelUp == 0 ? 1 : Cfg.WheelUp) ? 2 : -2));
-            // Aendert sich dabei die Lautstaerke, steht das Rad doch nicht auf Helligkeit (z. B. nach dem Abstecken)
-            if (start) After(400, () => { if (Audio.VolumeChangedAt != -100000 && unchecked((int)Audio.VolumeChangedAt - at) >= 0) { Cfg.WheelMode = 0; SetLight(was); } });
+        }
+        // Ganz aus geht nur mit Fn + Pfeil, damit man das Licht nicht aus Versehen wegdreht
+        void Dim(int code)
+        {
+            if (!Cfg.WheelLight || !Cfg.LightOn) return; int l = Cfg.Light; bool up = code == (Cfg.WheelUp == 4 ? 4 : 1);
+            SetLight(up ? l / 5 * 5 + 5 : Math.Max(Math.Min(l, 5), (l + 4) / 5 * 5 - 5));
         }
         void SetWheel(int mode)
         {
-            Cfg.WheelMode = mode; if (saveTimer != null) SaveSoon(); if (mode == 2 && Cfg.WheelLight) Engine.Nudge(); if (!Cfg.Overlay || mode >= WheelNames.Length) return;
+            Cfg.WheelMode = mode; if (saveTimer != null) SaveSoon(); if (mode >= 2 && Cfg.WheelLight) Engine.Nudge(); if (!Cfg.Overlay || mode >= WheelNames.Length) return;
             if (Shown != null) Shown(WheelNames[mode]); else if (sink != null) Osd.Say(WheelNames[mode], Cfg.Active.Colors[0]);
         }
         public void FromKeyboard(byte[] r)

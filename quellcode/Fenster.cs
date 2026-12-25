@@ -532,7 +532,7 @@ namespace Cockpit
                 U.Row("Mit Windows starten", "Startet still im Hintergrund, unten rechts neben der Uhr.", U.Switch(App.Autostart, v => { App.Autostart = v; })),
                 U.Row("Licht aus, wenn ich weg bin", "Geht beim nächsten Tastendruck wieder an.", idle),
                 U.Row("Fn + Pfeile steuern das Licht", "Hoch / runter: heller und dunkler. Links / rechts: Licht wechseln.", U.Switch(cfg.FnArrows, v => { cfg.FnArrows = v; app.Save(); })),
-                U.Row("Rad steuert die Helligkeit", "Im Helligkeits-Modus. Umschalten mit dem Knopf neben dem Rad.", U.Btn("Richtung tauschen", () => { cfg.WheelUp = cfg.WheelUp == 4 ? 1 : 4; app.Save(); }), U.Switch(cfg.WheelLight, v => { cfg.WheelLight = v; app.Save(); })),
+                U.Row("Rad steuert die Helligkeit", "Wenn das Rad nicht auf Lautstärke oder Musik steht. Umschalten mit dem Knopf daneben.", U.Btn("Richtung tauschen", () => { cfg.WheelUp = cfg.WheelUp == 4 ? 1 : 4; app.Save(); }), U.Switch(cfg.WheelLight, v => { cfg.WheelLight = v; app.Save(); })),
                 U.Row("Licht per Tasten wechseln", "Ctrl + Umschalt + Bild hoch / runter", U.Switch(cfg.Hotkeys, v => { cfg.Hotkeys = v; app.Save(); app.ApplyHotkeys(); }))),
                 U.Panel(
                 U.Row("Auch steuern, wenn SignalRGB die Tastatur nutzt", "Kann flackern. Besser die Tastatur in SignalRGB ausschalten.", U.Switch(cfg.IgnoreSignal, v => { cfg.IgnoreSignal = v; app.Save(); bannerState = "?"; })),

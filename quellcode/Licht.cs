@@ -45,7 +45,7 @@ namespace Cockpit
     public class Config
     {
         public List<LightSet> Sets { get; set; } public string SetId { get; set; } public string Logo { get; set; }     // SetId leer = alle Lichter
-        public bool WheelLight { get; set; } public int WheelMode { get; set; } public int WheelUp { get; set; }     // Modus: 0 Lautstaerke, 1 Musik, 2 Helligkeit, 3 eigener, -1 unbekannt. Up: Meldung fuer heller, 0 = noch nicht gelernt
+        public bool WheelLight { get; set; } public int WheelMode { get; set; } public int WheelUp { get; set; }     // Modus: 0 Lautstaerke, 1 Musik, 2 Helligkeit, 3 eigener, -1 unbekannt. Up: 4 = Richtung getauscht
         public List<Profile> Profiles { get; set; }
         public string ActiveId { get; set; }
         public bool LightOn { get; set; }

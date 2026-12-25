@@ -89,8 +89,8 @@ namespace Cockpit
         {
             sink = new Sink(this); saveTimer = new Timer { Interval = 600 }; saveTimer.Tick += (o, e) => { saveTimer.Stop(); Cfg.Save(cfgFile); };
             Audio.MicChanged += m => Post(() => { if (Cfg.Overlay) Osd.Say(m ? "Mikro stumm" : "Mikro an", m ? "#FF3040" : "#30E080"); }); Audio.Start();
-            ReadLocks(true); Engine.Start(); BuildTray(); ApplyHotkeys(); ApplyRules(); ReadBattery(null); ReadState(); Catch.Pressed = d => Post(() => WheelPress(d)); Player.Held = x => { int k; return Layout.ById.TryGetValue(x.Key, out k) && phys.Contains(k); };
-            matrix.Changed += s => Post(() => Physical(s)); matrix.Status += r => { if (r[1] == 0x72) Catch.Tick(r[2] == 2); Post(() => FromKeyboard(r)); }; matrix.Start(); if (Program.Probe == null) ThreadPool.QueueUserWorkItem(o => Rename());
+            ReadLocks(true); Engine.Start(); BuildTray(); ApplyHotkeys(); ApplyRules(); ReadBattery(null); ReadState(); Catch.Pressed = d => Post(() => MousePress(d)); Player.Held = x => { int k; return Layout.ById.TryGetValue(x.Key, out k) && phys.Contains(k); };
+            matrix.Changed += s => Post(() => Physical(s)); matrix.Status += r => { if (r[1] == 0x72 && r[2] != 0) Catch.Tick(r[2] == 2); Post(() => FromKeyboard(r)); }; matrix.Start(); if (Program.Probe == null) ThreadPool.QueueUserWorkItem(o => Rename());
             slow = new Timer { Interval = 1000 }; slow.Tick += (o, e) => Slow(); slow.Start(); if (Program.Probe != null) { var t = new Timer { Interval = 3000 }; t.Tick += (o, e) => Log.Write("Probe: hoert " + Engine.Music.Hearing + ", Pegel " + Engine.Music.Now.Level.ToString("0.00") + ", Schläge " + Engine.Music.Now.Beats + ", Drops " + Engine.Music.Now.Drops + ", Cover " + (Engine.Cover.Colors == null ? "-" : string.Join(" ", Engine.Cover.Colors.Select(z => z.Hex))) + ", Bild " + Engine.Sound.Scene + ", Signal " + Engine.Signal.Count + " frisch " + Engine.Signal.Fresh + ", Balken " + string.Join(" ", Engine.Music.Now.Bands.Select(x => ((int)(x * 9)).ToString()))); t.Start(); }
             ThreadPool.RegisterWaitForSingleObject(show, (o, t) => Post(Open), null, -1, false);
             ThreadPool.RegisterWaitForSingleObject(end, (o, t) => Post(Quit), null, -1, true);
@@ -372,7 +372,7 @@ namespace Cockpit
         }
         public void FromKeyboard(byte[] r)
         {
-            if (r[1] == 0x72) { if (r[2] == 2) WheelButton(); else Wheel(r[2]); }
+            if (r[1] == 0x72) { if (r[2] == 2 || r[2] == 0) WheelButton(r[2] == 2); else Wheel(r[2]); }
             if (r[1] == 0x91) SetWheel(r[4]);
             if (r[1] == 0x70 && r[2] == 0x02) SetWinLock(!Engine.WinLock);
             if (r[1] == 0x78 && r[4] <= 1) TapReport(r[4] == 1);

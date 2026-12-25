@@ -69,7 +69,12 @@ namespace Cockpit
                 });
             });
         }
-        public void SetWheelMode(int mode) { Work(() => Tell(0x71, 2, 0, 0, (byte)mode)); ReadState(() => { if (Refresh != null) Refresh(); }); }
+        // Den Modus umschalten kann nur der Knopf neben dem Rad (71 02 von ASUS ist an diesem Geraet wirkungslos). Reihenfolge 0, 1, 2, 3, 0.
+        public static string WheelHint(int mode, string what)
+        {
+            if (mode == 3) return ""; if (mode < 0 || mode > 3) return "Dreh einmal am Rad, dann sieht HEX, worauf es gerade steht."; int n = 3 - mode;
+            return "Das Rad steht gerade auf " + new[] { "Lautstärke", "Musik", "Helligkeit" }[mode] + ". Drück den Knopf neben dem Rad noch " + n + " mal, dann geht: " + what + ".";
+        }
 
         // ---------- Speed Tap ----------
         int tapWant = -1; long tapSetAt = -100000, tapSaidAt = -100000; public bool TapFailed;
@@ -135,8 +140,15 @@ namespace Cockpit
             tapWait = true; int t = ++tapNo; After(330, () => TapEnd(t));
         }
         void TapEnd(int t) { if (!tapWait || t != tapNo) return; if (pressDown) { After(60, () => TapEnd(t)); return; } tapWait = false; Spot("weiter"); }
-        // Meldet nur die Tastatur den Druck und Windows nicht, zaehlt er als kurzes Tippen
-        void WheelButton() { if (SpotifyWheel) After(90, () => { if (!Within(pressAt, 250)) { WheelPress(true); WheelPress(false); } }); }
+        // Die Tastatur meldet Druecken (72 02) und Loslassen (72 00) selbst. Das zaehlt nur, wenn Windows den Druck nicht schon als Maustaste gebracht hat.
+        bool repDown, upEarly; long mouseAt = -100000;
+        public void MousePress(bool isDown) { if (isDown) mouseAt = Environment.TickCount; WheelPress(isDown); }
+        void WheelButton(bool isDown)
+        {
+            if (!SpotifyWheel) { repDown = false; return; }
+            if (isDown) { upEarly = false; After(90, () => { if (Within(mouseAt, 250)) return; WheelPress(true); if (upEarly) { upEarly = false; WheelPress(false); } else repDown = true; }); }
+            else After(90, () => { if (repDown) { repDown = false; WheelPress(false); } else upEarly = true; });
+        }
 
         // Browser springen mit Ctrl + Tab teils nur zwischen den letzten zwei Tabs. Mit Ctrl + Bild geht es immer der Reihe nach.
         static readonly HashSet<string> Browsers = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "opera", "chrome", "msedge", "firefox", "brave", "vivaldi", "Code" };

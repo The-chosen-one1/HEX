@@ -172,15 +172,15 @@ namespace Cockpit
         StackPanel WheelPage()
         {
             // Funktion waehlen schaltet das Rad gleich in den passenden Modus
-            var fns = new WrapPanel(); foreach (var f in App.WheelFns) { string id = f[0]; fns.Children.Add(U.Chip(f[1], cfg.WheelFn == id, () => { cfg.WheelFn = id; app.Save(); app.SyncWheel(); if (cfg.WheelMode != 3 || app.WheelNow == "") app.SetWheelMode(3); Go("Rad"); })); }
+            var fns = new WrapPanel(); foreach (var f in App.WheelFns) { string id = f[0]; fns.Children.Add(U.Chip(f[1], cfg.WheelFn == id, () => { cfg.WheelFn = id; app.Save(); app.SyncWheel(); Go("Rad"); })); }
             int at = app.WheelNow == "" ? -1 : cfg.WheelMode; onTick = () => { if ((app.WheelNow == "" ? -1 : cfg.WheelMode) != at) Go("Rad"); };
-            var modes = new WrapPanel(); for (int i = 0; i < 4; i++) { int m = i; modes.Children.Add(U.Chip(i == 3 ? App.WheelFns.First(f => f[0] == cfg.WheelFn || cfg.WheelFn == null && f[0] == "scroll")[1] : new[] { "Lautstärke", "Musik", "Helligkeit" }[i], at == i, () => app.SetWheelMode(m))); }
+            string name = App.WheelFns.First(f => f[0] == cfg.WheelFn || string.IsNullOrEmpty(cfg.WheelFn) && f[0] == "scroll")[1], hint = App.WheelHint(at, name);
             var tell = new Dictionary<string, string> { {"scroll","Das Rad scrollt ganz normal."}, {"zoom","Macht Webseiten, Bilder und Dokumente größer und kleiner, so wie Ctrl + Mausrad. Auf dem Desktop oder in Spielen passiert nichts."}, {"seite","Schiebt breite Tabellen und Videoschnitte nach links und rechts."}, {"tabs","Springt im Browser von Tab zu Tab, der Reihe nach. Der Browser muss dafür vorne sein."}, {"undo","Runter macht rückgängig, hoch stellt es wieder her."}, {"licht","Wechselt durch die Lichter aus deinem Profil."}, {"eigene","Nimm für hoch und runter eine eigene Taste oder Kombi auf."}, {"spotify","Steuert nur Spotify. Spiele, Discord und Browser bleiben gleich laut."} };
-            var s = U.Stack(U.Head("Rad"), U.Sub("Such dir aus, was das Rad machen soll."), fns, Hinted(tell.ContainsKey(cfg.WheelFn ?? "") ? tell[cfg.WheelFn] : tell["scroll"]));
+            var s = U.Stack(U.Head("Rad"), U.Sub("Such dir aus, was das Rad machen soll."), fns, Hinted(tell.ContainsKey(cfg.WheelFn ?? "") ? tell[cfg.WheelFn] : tell["scroll"])); if (hint != "") s.Children.Add(Warn(hint));
             if (cfg.WheelFn == "spotify") s.Children.Add(Space0(U.Panel(U.Row("Drehen", "Spotify lauter und leiser."), U.Row("Einmal drücken", "Nächster Song."), U.Row("Zweimal drücken", "Letzter Song."), U.Row("Gedrückt halten", "Holt Spotify nach vorne."),
                 U.Row("Auch in Spielen", "Dann scrollt das Rad im Spiel nicht, sondern steuert Spotify.", U.Switch(cfg.WheelGame, v => { cfg.WheelGame = v; app.Save(); app.SyncWheel(); })))));
             if (cfg.WheelFn == "eigene") s.Children.Add(Space0(U.Panel(U.Row("Hoch drehen", "", ComboField("hoch", cfg.WheelA, c => { cfg.WheelA = c; app.Save(); app.SyncWheel(); })), U.Row("Runter drehen", "", ComboField("runter", cfg.WheelB, c => { cfg.WheelB = c; app.Save(); app.SyncWheel(); })))));
-            s.Children.Add(U.Small("Das Rad steht gerade auf")); s.Children.Add(modes); s.Children.Add(Hinted("Springt es hier nicht um, drück den Knopf neben dem Rad, bis das M auf der Leiste leuchtet."));
+            s.Children.Add(Hinted((at == 3 ? "Das Rad steht richtig. " : "") + "Der Knopf neben dem Rad wechselt zwischen Lautstärke, Musik, Helligkeit und " + name + "."));
             s.Children.Add(Space0(U.Panel(U.Row("Rad darf das Licht heller und dunkler machen", "Im Modus Helligkeit.", U.Switch(cfg.WheelLight, v => { cfg.WheelLight = v; app.Save(); })),
                 U.Row("Drehrichtung", "Gilt für Helligkeit und deine eigene Funktion.", U.Btn("Tauschen", () => { cfg.WheelUp = cfg.WheelUp == 4 ? 1 : 4; app.Save(); }))))); return s;
         }

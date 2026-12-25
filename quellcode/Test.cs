@@ -176,15 +176,24 @@ namespace Cockpit
               app.SetLight(100); settle(); app.SetLight(50); double lastMax = 256; int steps = 0; bool soft = true; for (int i = 0; i < 40; i++) { double m = e.Render(500, 0.015)[50].Max; if (m < lastMax - 0.5) steps++; soft &= m <= lastMax && lastMax - m < 45; lastMax = m; } Check("Dimmen laeuft weich (" + steps + " Stufen)", soft && steps > 8);
               // Rad mit den am Geraet aufgenommenen Folgen
               Action<int> volTick = c => { app.WheelMedia(0); say(0x72, (byte)c, 0, 0); };
-              app.SetLight(60); cfg.WheelMode = -1; say(0x72, 1, 0, 0); pump(); Check("Rad: Modus unbekannt, sofort heller", cfg.Light == 65 && cfg.WheelMode == 2);
-              say(0x72, 1, 0, 0); say(0x72, 1, 0, 0); say(0x72, 4, 0, 0); Check("Rad: hoch, hoch, runter ohne Wartezeit", cfg.Light == 70); pump();
-              seen.Clear(); say(0x91, 0, 0, 3); say(0x72, 4, 0, 0); Check("Rad: eigener Modus dimmt auch", cfg.Light == 65 && seen[0].StartsWith("Rad: Helligkeit")); pump();
+              Action wait = () => { pump(); Thread.Sleep(450); }; Action<int> scrollTick = c => { app.WheelScroll(); say(0x72, (byte)c, 0, 0); }; Action<int> again = m => { pump(); cfg.WheelMode = m; app.WheelUnsure(); };
+              app.SetLight(60); again(-1); say(0x72, 1, 0, 0); say(0x72, 1, 0, 0); pump(); Check("Rad: Modus unbekannt, Helligkeit an der zweiten Raste erkannt", cfg.Light == 65 && cfg.WheelMode == 2);
+              say(0x72, 1, 0, 0); say(0x72, 1, 0, 0); say(0x72, 4, 0, 0); Check("Rad: hoch, hoch, runter ohne Wartezeit", cfg.Light == 70); wait(); app.SetLight(65);
+              seen.Clear(); say(0x91, 0, 0, 3); for (int i = 0; i < 8; i++) scrollTick(4); pump(); Check("Rad: Scrollen laesst das Licht in Ruhe", cfg.Light == 65 && cfg.WheelMode == 3 && seen.Count == 1 && seen[0] == "Rad: Scrollen");
               say(0x91, 0, 0, 0); for (int i = 0; i < 6; i++) volTick(1); pump(); Check("Rad: Lautstaerke laesst das Licht in Ruhe", cfg.Light == 65 && cfg.WheelMode == 0);
-              say(0x91, 0, 0, 1); app.WheelMedia(1); for (int i = 0; i < 5; i++) say(0x72, 4, 0, 0); pump(); Check("Rad: Musik laesst das Licht in Ruhe", cfg.Light == 65 && cfg.WheelMode == 1); Thread.Sleep(750);
-              cfg.WheelMode = -1; volTick(1); pump(); Check("Rad: Modus unbekannt, Lautstaerke erkannt", cfg.Light == 65 && cfg.WheelMode == 0); Thread.Sleep(450);
-              cfg.WheelMode = 2; volTick(4); volTick(4); pump(); Check("Rad: doch Lautstaerke, Licht geht zurueck", cfg.Light == 65 && cfg.WheelMode == 0); Thread.Sleep(450);
-              for (int i = 0; i < 4; i++) say(0x72, 4, 0, 0); pump(); Check("Rad: Knopfdruck verpasst, merkt es selbst", cfg.Light == 55 && cfg.WheelMode == 2);
-              for (int i = 0; i < 30; i++) say(0x72, 4, 0, 0); Check("Rad: dreht das Licht nie ganz aus", cfg.Light == 5); cfg.WheelUp = 4; say(0x72, 4, 0, 0); Check("Rad: Richtung getauscht", cfg.Light == 10); cfg.WheelUp = 0; pump(); app.SetLight(100); settle();
+              say(0x91, 0, 0, 1); app.WheelMedia(1); for (int i = 0; i < 5; i++) say(0x72, 4, 0, 0); pump(); Check("Rad: Musik laesst das Licht in Ruhe", cfg.Light == 65 && cfg.WheelMode == 1);
+              say(0x91, 0, 0, 2); wait(); Thread.Sleep(300); say(0x72, 4, 0, 0); Check("Rad: zurueck auf Helligkeit, sofort", cfg.Light == 60); app.SetLight(65);
+              foreach (int gemerkt in new[] { -1, 0, 1, 2, 3 })
+              {
+                  again(gemerkt); for (int i = 0; i < 5; i++) scrollTick(1); pump(); bool a = cfg.Light == 65 && cfg.WheelMode == 3;
+                  again(gemerkt); say(0x72, 1, 0, 0); for (int i = 0; i < 4; i++) scrollTick(1); pump(); a &= cfg.Light == 65 && cfg.WheelMode == 3;     // erste Mausmeldung verpasst
+                  again(gemerkt); for (int i = 0; i < 5; i++) volTick(1); pump(); bool b = cfg.Light == 65 && cfg.WheelMode == 0;
+                  again(gemerkt); app.WheelMedia(1); for (int i = 0; i < 5; i++) say(0x72, 1, 0, 0); pump(); bool c2 = cfg.Light == 65 && cfg.WheelMode == 1;
+                  again(gemerkt); for (int i = 0; i < 3; i++) say(0x72, 1, 0, 0); pump(); bool d2 = cfg.Light > 65 && cfg.WheelMode == 2; app.SetLight(65);
+                  Check("Rad nach dem Start, gemerkt war " + gemerkt + ": Scrollen " + a + ", Lautstaerke " + b + ", Musik " + c2 + ", Helligkeit " + d2, a && b && c2 && d2);
+              }
+              again(-1); say(0x72, 4, 0, 0); say(0x72, 4, 0, 0); var quick = Stopwatch.StartNew(); while (cfg.WheelMode != 2 && quick.ElapsedMilliseconds < 300) { System.Windows.Forms.Application.DoEvents(); Thread.Sleep(2); } bool wrong = cfg.WheelMode == 2 && cfg.Light == 60; scrollTick(4); pump(); Check("Rad: erst fuer Helligkeit gehalten, Scrollen holt das Licht zurueck", wrong && cfg.Light == 65 && cfg.WheelMode == 3);
+              say(0x91, 0, 0, 2); for (int i = 0; i < 30; i++) say(0x72, 4, 0, 0); Check("Rad: dreht das Licht nie ganz aus", cfg.Light == 5); cfg.WheelUp = 4; say(0x72, 4, 0, 0); Check("Rad: Richtung getauscht", cfg.Light == 10); cfg.WheelUp = 0; pump(); app.SetLight(100); settle();
               var mainSet = cfg.Sets.First(x => x.Id == "main"); Check("Profil Main: Musik, SignalRGB, langsamer Wechsel", string.Join(",", mainSet.Items) == "musik,signal,langsam"); app.UseSet("main"); string way = cfg.ActiveId; for (int i = 0; i < 3; i++) { app.Next(1); way += "," + cfg.ActiveId; } Check("Durchschalten bleibt im Profil (" + way + ")", way == "musik,signal,langsam,musik");
               app.Next(-1); app.UseSet(""); app.Activate("lava"); app.UseSet("main"); Check("Profil merkt sich sein letztes Licht", cfg.ActiveId == "langsam"); mainSet.Items.Add("weg"); Check("Geloeschtes Licht stoert nicht", cfg.InSet().Count == 3); mainSet.Items.Remove("weg"); app.UseSet(""); app.Activate(profWas);
               var osd = app.Osd; osd.Hidden = true; float bar = 101; bool glide = true; for (int i = 10; i >= 1; i--) { osd.Say("Licht " + i * 10 + " %", "#9000FF", i * 10); var z = Stopwatch.StartNew(); while (z.ElapsedMilliseconds < 60) { System.Windows.Forms.Application.DoEvents(); Thread.Sleep(2); glide &= osd.Bar <= bar; bar = osd.Bar; } } Check("Einblendung: ein Fenster fuer 10 Schritte, Balken gleitet", osd.Made == 1 && glide && bar < 30); osd.Close(); osd.Hidden = false;

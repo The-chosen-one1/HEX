@@ -173,10 +173,16 @@ namespace Cockpit
                 if (m.Msg == 0x00FF) Raw(m.LParam);
                 base.WndProc(ref m);
             }
+            // Mausmeldungen nur kurz mithoeren, solange der Modus vom Rad unklar ist. Dauerhaft waere das beim Zocken unnoetige Arbeit.
+            public void Mouse(bool on)
+            {
+                var d = new[] { new Native.RawDevice { Page = 1, Usage = 2, Flags = on ? 0x100 : 1, Target = on ? h : IntPtr.Zero } }; Native.RegisterRawInputDevices(d, 1, Marshal.SizeOf(typeof(Native.RawDevice)));
+            }
             readonly IntPtr buf = Marshal.AllocHGlobal(512);
             void Raw(IntPtr l)
             {
                 int head = 8 + 2 * IntPtr.Size, size = 512; if (Native.GetRawInputData(l, 0x10000003, buf, ref size, head) <= 0) return;
+                if (Marshal.ReadInt32(buf) == 0) { if ((Marshal.ReadInt16(buf, head + 4) & 0x0C00) != 0) app.WheelScroll(); return; }
                 if (Marshal.ReadInt32(buf) == 2 && Marshal.ReadInt32(buf, head) >= 3 && Marshal.ReadByte(buf, head + 8) == 1) { int a = Marshal.ReadByte(buf, head + 9), b = Marshal.ReadByte(buf, head + 10); if ((b & 6) != 0) app.WheelMedia(0); else if ((a & 0xC0) != 0) app.WheelMedia(1); }
                 if (Marshal.ReadInt32(buf) != 1) return;
                 int make = (ushort)Marshal.ReadInt16(buf, head), flags = Marshal.ReadInt16(buf, head + 2), vk = (ushort)Marshal.ReadInt16(buf, head + 6);
@@ -253,21 +259,28 @@ namespace Cockpit
             string t = Cfg.Light == 0 ? "Licht aus" : "Licht " + Cfg.Light + " %"; if (Shown != null) Shown(t); else if (sink != null) Osd.Say(t, Cfg.Active.Colors[0], Cfg.Light);
         }
         // Rad, am Geraet gemessen: 72 01 = hoch, 72 04 = runter. 91 nennt den Modus, aber nur in dem Moment, in dem der Knopf daneben gedrueckt wird.
-        // Deshalb zaehlt, was dazu kommt: Lautstaerke-Modus schickt bei jeder Raste eine Medientaste, Musik-Modus etwa alle 0,25 s, die beiden anderen nie.
-        public static readonly string[] WheelNames = { "Rad: Lautstärke", "Rad: Musik", "Rad: Helligkeit", "Rad: Helligkeit (eigener Modus)" };
-        long wheelAt = -100000, mediaAt = -100000; int wheelLight, mediaKind, alone;
+        // Nach dem Start ist der Modus deshalb unsicher. Dann zaehlt, was beim Drehen dazu kommt: Lautstaerke schickt bei jeder Raste eine Medientaste,
+        // Musik etwa alle 0,25 s, Scrollen das Mausrad, Helligkeit gar nichts. Die erste Raste dient nur zum Hinhoeren.
+        public static readonly string[] WheelNames = { "Rad: Lautstärke", "Rad: Musik", "Rad: Helligkeit", "Rad: Scrollen" };
+        long wheelAt = -100000, mediaAt = -100000, scrollAt = -100000, listenAt = -100000; int wheelLight, mediaKind, alone, ticks; bool sure, listening, guessed;
         public void WheelMedia(int kind) { mediaKind = kind; mediaAt = Environment.TickCount; }
+        public void WheelScroll() { scrollAt = Environment.TickCount; }
+        public void WheelUnsure() { sure = false; wheelAt = mediaAt = scrollAt = -100000; }
         bool WithMedia { get { if (Within(mediaAt, mediaKind == 1 ? 700 : 160)) return true; if (!Within(Audio.VolumeChangedAt, 160)) return false; mediaKind = 0; return true; } }
+        void Listen(bool on) { if (on) listenAt = Environment.TickCount; if (listening == on) return; listening = on; if (sink != null) sink.Mouse(on); if (on) Unlisten(); }
+        void Unlisten() { After(300, () => { if (Within(listenAt, 700)) Unlisten(); else Listen(false); }); }
         void Wheel(int code)
         {
             if (code != 1 && code != 4) return;
-            if (!Within(wheelAt, 400)) { wheelLight = Cfg.Light; alone = 0; } wheelAt = Environment.TickCount;
-            bool dim = Cfg.WheelMode >= 2; if (dim) Dim(code);
+            if (!Within(wheelAt, 400)) { wheelLight = Cfg.Light; alone = 0; ticks = 0; } wheelAt = Environment.TickCount;
+            if (sure && Cfg.WheelMode == 3) return;
+            bool dim = sure && Cfg.WheelMode == 2; if (dim) Dim(code); else if (!sure) { ticks++; Listen(true); } int nr = ticks;
             After(60, () =>
             {
-                if (WithMedia) { alone = 0; if (Cfg.WheelMode >= 2 && dim && Cfg.Light != wheelLight) SetLight(wheelLight); Cfg.WheelMode = mediaKind; return; }
-                if (dim) return; if (Cfg.WheelMode >= 2) { Dim(code); return; }
-                if (Cfg.WheelMode < 0 || ++alone >= 3) { Cfg.WheelMode = 2; Dim(code); }
+                if (WithMedia) { alone = 0; if (dim && Cfg.WheelMode == 2 && Cfg.Light != wheelLight) SetLight(wheelLight); Cfg.WheelMode = mediaKind; sure = true; return; }
+                if (dim) { if (guessed && listening && Within(scrollAt, 120)) { guessed = false; Cfg.WheelMode = 3; if (Cfg.Light != wheelLight) SetLight(wheelLight); } return; }     // doch Scrollen
+                if (sure) { if (Cfg.WheelMode == 2) { if (nr != 1) Dim(code); } else if (Cfg.WheelMode < 2 && ++alone >= 3) { sure = false; ticks = 0; } return; }
+                if (Within(scrollAt, 250)) { Cfg.WheelMode = 3; sure = true; } else if (nr >= 2) { Cfg.WheelMode = 2; sure = guessed = true; Dim(code); }
             });
         }
         // Ganz aus geht nur mit Fn + Pfeil, damit man das Licht nicht aus Versehen wegdreht
@@ -278,7 +291,7 @@ namespace Cockpit
         }
         void SetWheel(int mode)
         {
-            Cfg.WheelMode = mode; if (saveTimer != null) SaveSoon(); if (mode >= 2 && Cfg.WheelLight) Engine.Nudge(); if (!Cfg.Overlay || mode >= WheelNames.Length) return;
+            sure = true; guessed = false; Cfg.WheelMode = mode; if (saveTimer != null) SaveSoon(); if (mode == 2 && Cfg.WheelLight) Engine.Nudge(); if (!Cfg.Overlay || mode >= WheelNames.Length) return;
             if (Shown != null) Shown(WheelNames[mode]); else if (sink != null) Osd.Say(WheelNames[mode], Cfg.Active.Colors[0]);
         }
         public void FromKeyboard(byte[] r)

@@ -62,7 +62,7 @@ namespace Cockpit
             Content = root;
 
             View.Painted += k => { if (Page == "Tasten") PickKey(k); else PaintKeys(new[] { Layout.Keys[k].Id }); }; View.PaintDone += () => { if (Page == "Tasten") { Go("Tasten"); return; } app.Save(); Go("Malen"); };
-            View.Pressed = down.Contains; View.CapsOn = () => en.Caps; View.MuteOn = () => audio.HasMic && audio.MicMuted;
+            View.Pressed = down.Contains; View.CapsOn = () => en.Caps; View.WinOn = () => en.WinLock; View.NumOn = () => en.Num; View.WheelMode = () => app.WheelNow == "" ? -1 : cfg.WheelMode; View.MuteOn = () => audio.HasMic && audio.MicMuted;
             timer.Interval = TimeSpan.FromMilliseconds(40); timer.Tick += (o, e) => Tick();
             IsVisibleChanged += (o, e) => { if (IsVisible) timer.Start(); else timer.Stop(); };
             SourceInitialized += (o, e) => { int on = 1; var h = new WindowInteropHelper(this).Handle; Native.DwmSetWindowAttribute(h, 20, ref on, 4);
@@ -539,6 +539,7 @@ namespace Cockpit
                 U.Panel(
                 U.Row("Auch steuern, wenn SignalRGB die Tastatur nutzt", "Kann flackern. Besser die Tastatur in SignalRGB ausschalten.", U.Switch(cfg.IgnoreSignal, v => { cfg.IgnoreSignal = v; app.Save(); bannerState = "?"; })),
                 U.Row("Akku", bat, U.Btn("Neu lesen", () => { app.ReadBattery(() => { if (Page == "Einstellungen") Go("Einstellungen"); }); })),
+                FirmwareRow(),
                 U.Row("SignalRGB", "Für die Farben deiner anderen Geräte.", U.Btn("Öffnen", app.OpenSignal)),
                 U.Row("Fertige Lichter zurückholen", "Fügt gelöschte Standard-Lichter wieder hinzu. Deine eigenen bleiben.", U.Btn("Zurückholen", () => { var miss = Config.Defaults().Where(d => !cfg.Profiles.Any(p => p.Id == d.Id)); cfg.Profiles = cfg.Profiles.Concat(miss).ToList(); cfg.SetId = ""; app.Save(); app.BuildTray(); Go("Licht"); })),
                 U.Row("HEX ganz beenden", "Schließen mit X lässt es im Hintergrund weiterlaufen.", U.Btn("Beenden", app.Quit))));

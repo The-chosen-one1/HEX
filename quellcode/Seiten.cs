@@ -122,6 +122,16 @@ namespace Cockpit
             return s;
         }
 
+        public void ToEnd() { foreach (var v in scrolls) v.Value.ScrollToEnd(); }     // Selbsttest
+        // ---------- Firmware ----------
+        FrameworkElement FirmwareRow()
+        {
+            string t = cfg.FwOwn == "" ? "Noch nicht geprüft." : app.FwWaiting ? "Update da: " + cfg.FwNew + ". Du hast " + cfg.FwOwn + "." : cfg.FwNew == "" ? "Du hast " + cfg.FwOwn + "." : "Du hast " + cfg.FwOwn + ", das ist aktuell.";
+            if (app.FwNote != "") t += " " + app.FwNote; Button b = null; b = U.Btn("Jetzt prüfen", () => { b.IsEnabled = false; b.Content = "Prüft …"; app.CheckFirmware(() => { if (Page == "Einstellungen") Go("Einstellungen"); }); });
+            var side = new List<UIElement>(); if (app.FwWaiting) side.Add(U.Btn("Update-Seite öffnen", () => App.Open(Firmware.Page), true)); side.Add(b); side.Add(U.Switch(cfg.FwOn, v => { cfg.FwOn = v; app.Save(); }));
+            return U.Row("Bei neuer Firmware Bescheid sagen", t + " HEX fragt einmal pro Woche bei ASUS nach.", side.ToArray());
+        }
+
         // ---------- Speed Tap ----------
         Border TapPanel()
         {

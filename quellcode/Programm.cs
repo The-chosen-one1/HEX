@@ -32,6 +32,7 @@ namespace Cockpit
         static int Main(string[] args)
         {
             if (args.Length > 0 && args[0] == "--selbsttest") return Test(args.Length > 1 ? args[1] : null);
+            if (args.Contains("--firmware")) return Firmware.Helper();
             bool still = args.Contains("--still"), take = args.Contains("--uebernahme");
             var show = Ev("Zeigen"); var end = Ev("Ende"); var hand = Ev("Uebergabe");
             bool alone; var one = new Mutex(false, Base + "Einmal", out alone);
@@ -64,7 +65,7 @@ namespace Cockpit
         [MethodImpl(MethodImplOptions.NoInlining)] static void RunWindow(App app) { MainWindow.Run(app); }
     }
 
-    public class App
+    public partial class App
     {
         public Config Cfg; public AudioWatcher Audio; public Engine Engine; public readonly Osd Osd = new Osd(); public string WishFile;
         public const string Name = "HEX";
@@ -135,7 +136,7 @@ namespace Cockpit
             {
                 tray = new NotifyIcon { Text = "HEX" };
                 tray.Icon = Logos.Small(Cfg.Logo);
-                tray.MouseClick += (o, e) => { if (e.Button == MouseButtons.Left) Open(); }; tray.Visible = true;
+                tray.MouseClick += (o, e) => { if (e.Button == MouseButtons.Left) Open(); }; tray.BalloonTipClicked += (o, e) => Open(); tray.Visible = true;
             }
             var old = tray.ContextMenu; var m = new ContextMenu();
             m.MenuItems.Add("Öffnen", (o, e) => Open()).DefaultItem = true; m.MenuItems.Add("-");
@@ -411,7 +412,7 @@ namespace Cockpit
             if (beat % 3 == 0) ReadLocks(false);
             // Verlorene Loslass-Meldungen (z. B. Sperrbildschirm) nicht ewig mitschleppen
             if (held.Count > 0 && Native.IdleSeconds() > 3 && learning == null) { held.Clear(); winA = winD = false; if (KeysLost != null) KeysLost(); }
-            CheckGame(); if (++beat % 300 == 0) ReadBattery(null);
+            CheckGame(); if (++beat % 300 == 0) ReadBattery(null); if (beat % 600 == 90) FirmwareTick();
         }
         void CheckGame()
         {

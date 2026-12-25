@@ -17,6 +17,7 @@ Eine kleine Windows-App für die ASUS ROG Strix Scope II 96 (deutsches Layout, p
 - Eigene Tasten: Aktionen, andere Tasten, Text, Programme öffnen und aufgenommene Makros, im Spiel auf Wunsch aus
 - Eigene Funktion für das Rad, zum Beispiel Zoom oder Tabs wechseln
 - Speed Tap (Fn + Caps) mit Anzeige auf A und D und Warnung bei CS2
+- Sagt Bescheid, wenn es neue Firmware gibt (fragt einmal pro Woche bei ASUS nach, abschaltbar)
 - Acht Logos zur Auswahl
 - Läuft still neben der Uhr und braucht dort rund 8 MB Arbeitsspeicher
 

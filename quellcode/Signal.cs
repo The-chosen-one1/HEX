@@ -95,7 +95,7 @@ namespace Cockpit
             {
                 string id = Layout.Keys[l.Key].Id, n; if (!Us.TryGetValue(id, out n)) n = id.Length == 2 && id[0] == 'N' ? "Num " + id[1] : id;
                 int c; seen.TryGetValue(n, out c); seen[n] = c + 1; if (c > 0) n += " " + (c + 1);
-                names.Add("\"" + n.Replace("\\", "\\\\") + "\""); pos.Add("[" + (int)(l.X * Layout.Width * 4 - 0.5) + "," + (int)(l.Y * Layout.Height * 4 - 0.5) + "]");
+                names.Add("\"" + n.Replace("\\", "\\\\") + "\""); var lk = Layout.Keys[l.Key]; double lx = (OldX(lk) + lk.W * (Array.IndexOf(lk.Leds, l.Index) + 0.5) / lk.Leds.Length) / 19.25, ly = (OldY(lk) + lk.H / 2) / 6.25; pos.Add("[" + (int)(lx * 19.25 * 4 - 0.5) + "," + (int)(ly * 6.25 * 4 - 0.5) + "]");
             }
             // Die 103 echten Lampen zuerst. Der Rest fuellt nur die Tastenflaechen, damit man auf dem Feld eine Tastatur erkennt.
             var taken = new HashSet<string>(pos); foreach (var k in Layout.Keys) foreach (var q in Cells(k)) if (taken.Add(q)) { string n = names[Layout.Leds.FindIndex(l => Layout.Keys[l.Key] == k)].Trim('"'); int c; seen.TryGetValue(n + "~", out c); seen[n + "~"] = c + 1; names.Add("\"" + n + " Fläche " + (c + 1) + "\""); pos.Add(q); }
@@ -103,9 +103,12 @@ namespace Cockpit
         }
         // Vier Kaestchen je Tastenbreite: drei fuer die Taste, eins als Luecke
         public const int GridW = 76, GridH = 24;
+        // Das Feld in SignalRGB bleibt, wie es war, auch wenn das Bild in HEX genauer geworden ist
+        static double OldX(Key k) { return k.Id.Length > 1 && k.Id[0] == 'N' ? k.X - 0.25 : k.X; }
+        static double OldY(Key k) { return k.Id == "Up" || k.Id == "Down" || k.Id == "Left" || k.Id == "Right" ? k.Y - 0.2 : k.Y; }
         public static IEnumerable<string> Cells(Key k)
         {
-            int x = (int)Math.Round(k.X * 4), y = (int)Math.Round(k.Y * 4), w = (int)Math.Round(k.W * 4) - 1, h = (int)Math.Round(k.H * 4) - 1;
+            int x = (int)Math.Round(OldX(k) * 4), y = (int)Math.Round(OldY(k) * 4), w = (int)Math.Round(k.W * 4) - 1, h = (int)Math.Round(k.H * 4) - 1;
             for (int b = 0; b < h; b++) for (int a = 0; a < w; a++) yield return "[" + (x + a) + "," + (y + b) + "]";
             if (k.Id == "Enter") for (int b = 0; b < 3; b++) yield return "[" + (x - 1) + "," + (y + b) + "]";     // die Nase oben links
         }

@@ -24,7 +24,7 @@ namespace Cockpit
 
     public static class Layout
     {
-        public const double Width = 19.25, Height = 6.25;
+        public const double Width = 19.5, Height = 6.5;
         public static readonly List<Key> Keys = new List<Key>();
         public static readonly List<Led> Leds = new List<Led>();
         public static readonly Dictionary<string, int> ById = new Dictionary<string, int>();
@@ -60,20 +60,20 @@ namespace Cockpit
             for (int i = 0; i < 13; i++)
                 K(r1[i], r1[i], s1[i], i == 0 ? "29" : (0x01 + i).ToString("X2"), i, y, 1, 1, 1 + i * 8);
             K("Back", "←", "", "0E", 13, y, 2, 1, 105);
-            K("Num", "Num", "", "45", 15.25, y, 1, 1, 121);
-            K("N/", "/", "", "E035", 16.25, y, 1, 1, 129);
-            K("N*", "*", "", "37", 17.25, y, 1, 1, 137);
-            K("N-", "-", "", "4A", 18.25, y, 1, 1, 145);
+            K("Num", "Num", "", "45", 15.5, y, 1, 1, 121);
+            K("N/", "/", "", "E035", 16.5, y, 1, 1, 129);
+            K("N*", "*", "", "37", 17.5, y, 1, 1, 137);
+            K("N-", "-", "", "4A", 18.5, y, 1, 1, 145);
 
             y = 2.25;
             K("Tab", "Tab", "", "0F", 0, y, 1.5, 1, 2);
             string[] r2 = { "Q", "W", "E", "R", "T", "Z", "U", "I", "O", "P", "Ü", "+" };
             for (int i = 0; i < 12; i++)
                 K(r2[i], r2[i], r2[i] == "P" ? "PrtSc" : "", (0x10 + i).ToString("X2"), 1.5 + i, y, 1, 1, 10 + i * 8);
-            K("N7", "7", "", "47", 15.25, y, 1, 1, 122);
-            K("N8", "8", "", "48", 16.25, y, 1, 1, 130);
-            K("N9", "9", "", "49", 17.25, y, 1, 1, 138);
-            K("N+", "+", "", "4E", 18.25, y, 1, 2, 146);
+            K("N7", "7", "", "47", 15.5, y, 1, 1, 122);
+            K("N8", "8", "", "48", 16.5, y, 1, 1, 130);
+            K("N9", "9", "", "49", 17.5, y, 1, 1, 138);
+            K("N+", "+", "", "4E", 18.5, y, 1, 2, 146);
 
             y = 3.25;
             K("Caps", "Caps", "", "3A", 0, y, 1.75, 1, 3);
@@ -82,9 +82,9 @@ namespace Cockpit
                 K(r3[i], r3[i], "", i == 11 ? "2B" : (0x1E + i).ToString("X2"), 1.75 + i, y, 1, 1, 11 + i * 8);
             // ISO-Enter: 107 ist die Taste selbst, 106 liegt im oberen Teil und bleibt gleich gefaerbt.
             K("Enter", "Enter", "", "1C", 13.75, 2.25, 1.25, 2, 107, 106);
-            K("N4", "4", "", "4B", 15.25, y, 1, 1, 123);
-            K("N5", "5", "", "4C", 16.25, y, 1, 1, 131);
-            K("N6", "6", "", "4D", 17.25, y, 1, 1, 139);
+            K("N4", "4", "", "4B", 15.5, y, 1, 1, 123);
+            K("N5", "5", "", "4C", 16.5, y, 1, 1, 131);
+            K("N6", "6", "", "4D", 17.5, y, 1, 1, 139);
 
             y = 4.25;
             K("LShift", "Shift", "", "2A", 0, y, 1.25, 1, 4);
@@ -92,11 +92,11 @@ namespace Cockpit
             for (int i = 0; i < 11; i++)
                 K(r4[i], r4[i], "", i == 0 ? "56" : (0x2B + i).ToString("X2"), 1.25 + i, y, 1, 1, 12 + i * 8);
             K("RShift", "Shift", "", "36", 12.25, y, 1.75, 1, 100);
-            K("Up", "▲", "Licht +", "E048", 14.25, y, 1, 1, 116);
-            K("N1", "1", "", "4F", 15.25, y, 1, 1, 124);
-            K("N2", "2", "", "50", 16.25, y, 1, 1, 132);
-            K("N3", "3", "", "51", 17.25, y, 1, 1, 140);
-            K("NEnter", "Enter", "", "E01C", 18.25, y, 1, 2, 148);
+            K("Up", "▲", "Licht +", "E048", 14.25, y + 0.2, 1, 1, 116);
+            K("N1", "1", "", "4F", 15.5, y, 1, 1, 124);
+            K("N2", "2", "", "50", 16.5, y, 1, 1, 132);
+            K("N3", "3", "", "51", 17.5, y, 1, 1, 140);
+            K("NEnter", "Enter", "", "E01C", 18.5, y, 1, 2, 148);
 
             y = 5.25;
             K("LCtrl", "Ctrl", "", "1D", 0, y, 1.25, 1, 5);
@@ -106,11 +106,11 @@ namespace Cockpit
             K("AltGr", "Alt Gr", "", "E038", 10, y, 1, 1, 85);
             K("Fn", "Fn", "", "", 11, y, 1, 1, 93);
             K("RCtrl", "Ctrl", "Menü", "E01D", 12, y, 1, 1, 101);
-            K("Left", "◄", "Effekt", "E04B", 13.25, y, 1, 1, 109);
-            K("Down", "▼", "Licht -", "E050", 14.25, y, 1, 1, 117);
-            K("Right", "►", "Effekt", "E04D", 15.25, y, 1, 1, 125);
-            K("N0", "0", "", "52", 16.25, y, 1, 1, 133);
-            K("N,", ",", "", "53", 17.25, y, 1, 1, 141);
+            K("Left", "◄", "Effekt", "E04B", 13.25, y + 0.2, 1, 1, 109);
+            K("Down", "▼", "Licht -", "E050", 14.25, y + 0.2, 1, 1, 117);
+            K("Right", "►", "Effekt", "E04D", 15.25, y + 0.2, 1, 1, 125);
+            K("N0", "0", "", "52", 16.5, y, 1, 1, 133);
+            K("N,", ",", "", "53", 17.5, y, 1, 1, 141);
 
             G("Buchstaben", "Q W E R T Z U I O P Ü A S D F G H J K L Ö Ä Y X C V B N M");
             G("Zahlen", "1 2 3 4 5 6 7 8 9 0");
@@ -219,28 +219,32 @@ namespace Cockpit
         // Rueckgabe: Prozent, oder -1. laedt = Kabel laedt gerade.
         public static int ReadBattery(out bool charging)
         {
-            charging = false;
+            charging = false; var r = Ask(0x01); if (r == null) return -1; charging = r[9] == 1; return r[6] <= 100 ? r[6] : -1;
+        }
+        // Reine Lesefrage: 0 = Firmware-Version, 1 = Akku. Antwort oder null
+        public static byte[] Ask(byte what)
+        {
             string p = FindPath();
-            if (p == null) return -1;
+            if (p == null) return null;
             var h = Native.CreateFile(p, 0xC0000000, 3, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero);
-            if (h.IsInvalid) { h.Dispose(); return -1; }
+            if (h.IsInvalid) { h.Dispose(); return null; }
             try
             {
                 using (var fs = new System.IO.FileStream(h, System.IO.FileAccess.ReadWrite, 65, true))
                 {
-                    var q = new byte[65]; q[1] = 0x12; q[2] = 0x01;
-                    if (!fs.WriteAsync(q, 0, 65).Wait(500)) return -1;
+                    var q = new byte[65]; q[1] = 0x12; q[2] = what;
+                    if (!fs.WriteAsync(q, 0, 65).Wait(500)) return null;
                     fs.Flush();
                     for (int i = 0; i < 40; i++)
                     {
                         var r = new byte[65]; Task<int> t = fs.ReadAsync(r, 0, 65);
-                        if (!t.Wait(400)) return -1;
-                        if (r[1] == 0x12 && r[2] == 0x01) { charging = r[9] == 1; return r[6] <= 100 ? r[6] : -1; }
+                        if (!t.Wait(400)) return null;
+                        if (r[1] == 0x12 && r[2] == what) return r;
                     }
                 }
             }
             catch (Exception) { }
-            return -1;
+            return null;
         }
 
         static string FindPath() { return FindPath(Match); }

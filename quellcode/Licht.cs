@@ -48,6 +48,7 @@ namespace Cockpit
         public bool WheelLight { get; set; } public int WheelMode { get; set; } public int WheelUp { get; set; }     // Modus: 0 Lautstaerke, 1 Musik, 2 Helligkeit, 3 Scrollen, -1 unbekannt. Up: 4 = Richtung getauscht
         public List<KeyRule> Rules { get; set; } public bool KeysPause { get; set; }     // eigene Tasten, im Spiel aus
         public string WheelFn { get; set; } public string WheelA { get; set; } public string WheelB { get; set; }     // eigene Rad-Funktion, A hoch, B runter
+        public bool FwOn { get; set; } public string FwOwn { get; set; } public string FwNew { get; set; } public string FwSeen { get; set; } public string FwDay { get; set; }     // Firmware: melden, eigene, neueste, schon gemeldet, naechster Blick
         public int Tap { get; set; } public bool TapOn { get; set; } public string TapColor { get; set; }     // Speed Tap: -1 unbekannt, 0 aus, 1 an
         public List<Profile> Profiles { get; set; }
         public string ActiveId { get; set; }
@@ -81,7 +82,7 @@ namespace Cockpit
             Profiles = new List<Profile>(); LightOn = true;
             CapsOn = true; CapsColor = "#FFFFFF"; NumColor = "#00E5FF"; WinLockOn = true; WinLockColor = "#FF2020";
             MicOn = true; MicColor = "#FFFFFF"; MicStyle = "F5"; SoundOn = true; SoundColor = "#FF2020";
-            VolumeBar = true; VolumeColor = "#FFFFFF"; Overlay = true; MicKeyOn = true; Light = 100; FnArrows = true; WheelLight = true; WheelMode = -1; Sets = new List<LightSet>(); SetId = ""; Logo = "maske"; MusicSource = "auto"; Rules = new List<KeyRule>(); KeysPause = true; WheelFn = "scroll"; WheelA = ""; WheelB = ""; Tap = -1; TapOn = true; TapColor = "#FFFFFF";
+            VolumeBar = true; VolumeColor = "#FFFFFF"; Overlay = true; MicKeyOn = true; Light = 100; FnArrows = true; WheelLight = true; WheelMode = -1; Sets = new List<LightSet>(); SetId = ""; Logo = "maske"; MusicSource = "auto"; Rules = new List<KeyRule>(); KeysPause = true; WheelFn = "scroll"; WheelA = ""; WheelB = ""; Tap = -1; TapOn = true; TapColor = "#FFFFFF"; FwOn = true; FwOwn = FwNew = FwSeen = FwDay = "";
             MicIds = new List<string>(); MicCombo = new List<string>(); Games = new List<GameRule>(); Own = new List<OwnCombo>();
         }
 

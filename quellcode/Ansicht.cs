@@ -18,7 +18,7 @@ namespace Cockpit
     // Tastatur als kleines Bild: alle Tasten liegen auf einem Viertel-Raster, also reichen 77 x 25 Punkte.
     public class KeyMap
     {
-        public const int W = 77, H = 25;
+        public const int W = 78, H = 26;
         static readonly int[] cell = Cells(), near = Near();
         // Luecken im Blech bekommen das Licht der naechsten Taste, aber schwaecher
         static int[] Near()
@@ -109,24 +109,27 @@ namespace Cockpit
         public Rgb[] Frame;
         public Func<int, bool> Pressed;             // gerade gedrueckt
         public HashSet<int> Tested;                 // Tastentest: schon geprueft
-        public Func<bool> CapsOn, MuteOn;
+        public Func<bool> CapsOn, MuteOn, WinOn, NumOn; public Func<int> WheelMode;
         public event Action<int> Painted;           // Klick oder Ziehen im Mal-Modus
         public event Action PaintDone;
         public bool CanPaint;
         double unit, ox, oy; bool dragging; int lastKey = -1;
         const double Pad = 0.2;                     // Gehaeuserand in Tasten
         readonly KeyMap map = new KeyMap(), ink = new KeyMap(); ImageSource caps; ImageBrush mask; Color[] col; Rgb[] shown; string stateNow;
-        Rect body, plate; Geometry[] outer, front, top; Geometry logo; GeometryGroup stripText; Geometry[] edge; Rect logoBox, wheel, strip;
+        Rect body, plate; Geometry[] outer, front, top; Geometry logo, badge, grain, spot; Geometry[] stripText; Rect logoBox, wheel, strip, spaceTop;
         readonly Dictionary<int, Geometry> labels = new Dictionary<int, Geometry>(), subs = new Dictionary<int, Geometry>();
-        static readonly Brush Case = V("#1E1E20", "#171718"), Plate = U.Brush("#141415"), Side = V("#101011", "#0A0A0B"), Top = V("#1E1D1F", "#1A191B"), TopDown = V("#171618", "#141315"), Dim = U.Brush("#A2A1A6"), Badge = V("#1D1D1F", "#151516"), WheelB = Roll(), Strip = U.Brush("#0B0B0C"), Sheen = V("#24FFFFFF", "#04FFFFFF");
+        static readonly Brush Case = V("#1E1E20", "#171718"), Plate = U.Brush("#141415"), Side = V("#101011", "#0A0A0B"), Top = V("#1E1D1F", "#1A191B"), TopDown = V("#171618", "#141315"), Dim = U.Brush("#C9C8CE"), Block = V("#0E0E0F", "#171718"), Badge = V("#232325", "#1A1A1C"), Dent = U.Brush("#4A4A4F"), Weave = U.Brush("#16FFFFFF"), WheelB = Roll(), Strip = U.Brush("#0B0B0C"), Sheen = V("#24FFFFFF", "#04FFFFFF");
         static readonly Pen CasePen = P("#38383C", 1), EdgePen = P("#0A0A0B", 1), Ridge = P("#0B0B0C", 1.5), TopPen = Rim();
         static readonly Typeface Face = new Typeface(new FontFamily("Bahnschrift, Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal), Icons = new Typeface(new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
         // Aufschrift wie auf dem Original
         static Dictionary<string, string> D(string s) { var d = new Dictionary<string, string>(); foreach (var p in s.Split('|')) { int i = p.IndexOf('~', 1); d[p.Substring(0, i)] = p.Substring(i + 1); } return d; }
         // leuchtend oben, grau auf der Kappe, grau vorn an der Kante (Namen mit # davor sind Zeichen aus der Symbolschrift)
-        static readonly Dictionary<string, string> Text = D("^~^ \u00b0|\u00df~\u00df ?|\u00b4~\u00b4 `|+~+ *|#~# '|<~< >|,~, ;|.~. :|-~- _|N7~7|N8~^8|N9~9|N4~<4|N5~5|N6~>6|N1~1|N2~v2|N3~3|N,~\u2022Del|AltGr~Alt");
-        static readonly Dictionary<string, string> Lower = D("1~!|2~\"  \u00b2|3~\u00a7  \u00b3|4~$|5~%|6~&|7~/  {|8~(  [|9~)  ]|0~=  }|\u00df~    \\|Q~   @|E~   \u20ac|M~   \u00b5|<~\\  ||N7~Home|N9~PgUp|N1~End|N3~PgDn|N0~Ins".Replace("\\  ||N7", "\\  /|N7"));
-        static readonly Dictionary<string, string> Edge = D("Esc~Reset|F1~#\uE7FC|F2~#\uE722|F3~#\uE81C|F4~#\uE7C8|F5~#\uF781|F6~#\uE768|F7~#\uE892|F8~#\uE893|F9~#\uE74F|F10~#\uE993|F11~#\uE995|F12~#\uED1A|Ins~ScrLk|Del~Pause|PgUp~Home|PgDn~End|1~I|2~II|3~III|4~IV|5~V|6~Default|7~Pair|8~BT 1|9~BT 2|0~BT 3|\u00df~#\uE83F|\u00b4~Fn Lock|P~PrtSc|Win~Lock|LAlt~Macro|RCtrl~#\uE700|Up~Light +|Down~Light -|Left~< Mode|Right~Mode >");
+        static readonly Dictionary<string, string> Text = D("PgUp~PgUP|^~^ \u00b0|\u00df~\u00df ?|\u00b4~\u00b4 `|+~+ *|#~# '|<~< >|,~, ;|.~. :|-~- _|N7~7|N8~8|N9~9|N4~4|N5~5|N6~6|N1~1|N2~2|N3~3|N,~\u2022Del|AltGr~Alt");
+        // Der kleine Pfeil vor 8, 4, 6 und 2
+        static readonly Dictionary<string, string> Lead = D("N8~^|N4~<|N6~>|N2~v");
+        // links und rechts unten auf der Kappe; ein Zeichen allein steht in der Mitte, mit Leerzeichen davor rechts
+        static readonly Dictionary<string, string> Lower = D("1~!|2~\" \u00b2|3~\u00a7 \u00b3|4~$|5~%|6~&|7~/ {|8~( [|9~) ]|0~= }|\u00df~ \\|Q~@|E~ \u20ac|+~ ~|M~ \u00b5|<~\\/|N7~Home|N9~PgUp|N1~End|N3~PgDn|N0~Ins".Replace("\\/|N7", "\\ !|N7"));
+        static readonly Dictionary<string, string> Edge = D("Esc~Reset|F1~#G|F2~#\uE722|F3~#\uE81C|F4~#o|F5~#\uF781|F6~#p|F7~#\uE892|F8~#\uE893|F9~#\uE74F|F10~#\uE993|F11~#\uE995|F12~#m|Ins~ScrLk|Del~Pause|PgUp~Home|PgDn~End|1~I|2~II|3~III|4~IV|5~V|6~Default|7~Pair|8~\u16d21|9~\u16d22|0~\u16d23|\u00df~#\uE83F|\u00b4~Fn Lock|P~PrtSc|Win~Lock|LAlt~Macro|RCtrl~\u2261|Up~Light+|Down~Light-|Left~<Mode|Right~Mode>");
         // Unter diesen Tasten ist Platz, dort faellt sichtbar Licht auf die Vorderkante
         static readonly HashSet<string> Open = new HashSet<string>("Esc F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 Ins Del PgUp PgDn Enter RShift Left Down Right".Split(' '));
 
@@ -152,41 +155,72 @@ namespace Cockpit
                 var key = Layout.Keys[k]; if (key.Id == "Logo") continue; var r = new Rect(ox + key.X * u, oy + key.Y * u, key.W * u, key.H * u);
                 double l = r.X + u * 0.045, t = r.Y + u * 0.045, rr = r.Right - u * 0.045, bb = r.Bottom - u * 0.045, tl = r.X + u * 0.15, tt = r.Y + u * 0.07, tr = r.Right - u * 0.15, tb = r.Bottom - u * 0.25;
                 outer[k] = R(new Rect(l, t, rr - l, bb - t), u * 0.09); top[k] = R(new Rect(tl, tt, tr - tl, tb - tt), u * 0.1); front[k] = Poly(tl + u * 0.04, tb - u * 0.04, tr - u * 0.04, tb - u * 0.04, rr - u * 0.03, bb - u * 0.02, l + u * 0.03, bb - u * 0.02);
-                double cx = r.X + r.Width / 2, my = tt + u * 0.17; string s, id = key.Id;
+                double cx = r.X + r.Width / 2, big = Math.Max(5, Math.Round(u * 0.205)), my = Math.Round(tt + u * 0.075) + big / 2, w1 = Math.Max(1.4, u * 0.045); string s, id = key.Id;
                 if (id == "Enter")
                 {
                     double st = u * 0.25, mid = r.Y + u; outer[k] = Iso(l - st, t, rr, bb, l, mid - u * 0.045, u * 0.09); top[k] = Iso(tl - st, tt, tr, tb, tl, mid - u * 0.25, u * 0.1); cx -= st * 0.2;
                 }
-                if (id == "Enter" || id == "NEnter") labels[k] = Arrow(cx, tt + (tb - tt) * (id == "Enter" ? 0.47 : 0.4), u * 0.42, true); else if (id == "Back") labels[k] = Arrow(cx, my, u * 0.52, false);
-                else if (id == "Up" || id == "Down" || id == "Left" || id == "Right") labels[k] = Chevron(cx, my + u * 0.02, u * 0.085, id);
-                else if (id == "Tab") labels[k] = Tab(cx, my + u * 0.02, u * 0.27); else if (id == "LShift" || id == "RShift") labels[k] = Shift(cx, my + u * 0.02, u * 0.12); else if (id == "Win") labels[k] = Flag(cx, my + u * 0.03, u * 0.125);
-                else if (id == "Space") labels[k] = Bar(new Rect(tl, tt, tr - tl, tb - tt), u);
-                else { if (!Text.TryGetValue(id, out s)) s = key.Label; bool tall = id == "N+"; if (s != "") labels[k] = Label(s, u * (s.Length > 2 && s[1] != ' ' ? 0.225 : 0.26), cx, tall ? tt + (tb - tt) * 0.33 : my, 1.24); }
-                if (u > 30)
+                if (id == "Enter" || id == "NEnter") labels[k] = Arrow(cx, tt + (tb - tt) * (id == "Enter" ? 0.38 : 0.42), u * 0.5, true); else if (id == "Back") labels[k] = Arrow(cx, my, u * 0.5, false);
+                else if (id == "Up" || id == "Down" || id == "Left" || id == "Right") labels[k] = Chevron(cx, my + u * 0.02, u * 0.095, id);
+                else if (id == "Tab") labels[k] = Tab(cx, my + u * 0.01, u * 0.32); else if (id == "LShift" || id == "RShift") labels[k] = Shift(cx, my + u * 0.01, u * 0.13); else if (id == "Win") labels[k] = Flag(cx, my + u * 0.02, u * 0.135);
+                else if (id == "Space") { spaceTop = new Rect(tl, tt, tr - tl, tb - tt); grain = KeyFont.Grain(spaceTop); labels[k] = Join(KeyFont.SpaceBar(spaceTop), KeyFont.Text("ROG", u * 0.115, tl + (tr - tl) * 0.772, tt + (tb - tt) * 0.46, Math.Max(1.3, u * 0.034), 1.25)); }
+                else
                 {
-                    var parts = new GeometryGroup { FillRule = FillRule.Nonzero }; bool pad = id.Length == 2 && id[0] == 'N';
-                    if (Lower.TryGetValue(id, out s)) parts.Children.Add(Label(s, u * (pad ? 0.165 : 0.16), cx, tt + u * 0.51, 1.15));
-                    if (Edge.TryGetValue(id, out s)) parts.Children.Add(s[0] == '#' ? Icon(s.Substring(1), u * 0.17, cx, bb - u * 0.115) : Label(s, u * 0.13, cx, bb - u * 0.11, 1.2));
+                    if (!Text.TryGetValue(id, out s)) s = key.Label; string le; double y0 = id == "N+" ? tt + (tb - tt) * 0.36 : my;
+                    if (Lead.TryGetValue(id, out le)) labels[k] = Join(KeyFont.Text(le, big * 0.8, cx - u * 0.15, y0, w1), KeyFont.Text(s, big, cx + u * 0.09, y0, w1));
+                    else if (s.Length == 3 && s[1] == ' ') { bool same = id == "^" || id == "<" || id == "-" || id == "," || id == "." || id == "\u00b4"; labels[k] = Join(KeyFont.Text(s.Substring(0, 1), big, cx - u * 0.13, y0, w1), KeyFont.Text(s.Substring(2), same ? big : big * 0.85, cx + u * 0.15, y0, id == "+" ? w1 * 0.7 : w1)); }
+                    else if (s != "") labels[k] = KeyFont.Text(s, big, cx, y0, id == "N*" ? w1 * 0.8 : s.Length > 2 ? w1 * 0.86 : w1, id == "Caps" || id == "LCtrl" || id == "RCtrl" ? 0.85 : s.Length > 3 ? 0.68 : id == "Num" ? 0.78 : s.Length > 2 ? 0.88 : 1);
+                }
+                if (u > 24)
+                {
+                    var parts = new GeometryGroup { FillRule = FillRule.Nonzero }; double w2 = Math.Max(1, u * 0.024), low = tb - u * 0.15, ey = bb - u * 0.105;
+                    if (Lower.TryGetValue(id, out s))
+                    {
+                        if (s.Length > 3) parts.Children.Add(KeyFont.Text(s, u * 0.135, cx, low - u * 0.02, w2, 0.86)); else if (id == "<") { parts.Children.Add(KeyFont.Text("\\", u * 0.16, cx - u * 0.05, low, w2)); parts.Children.Add(KeyFont.Text("|", u * 0.16, cx + u * 0.07, low, w2)); }
+                        else if (id == "N1" || id == "N0") parts.Children.Add(KeyFont.Text(s, u * 0.135, cx, low - u * 0.02, w2, 0.86));
+                        else { string a = s.Length == 1 ? "" : s.Substring(0, 1).Trim(), b = s.Length == 1 ? s : s.Substring(s.Length - 1); if (a != "") parts.Children.Add(Small(a, u, cx - u * 0.17, low)); parts.Children.Add(Small(b, u, s.Length == 1 ? cx : cx + u * 0.18, low)); }
+                    }
+                    if (Edge.TryGetValue(id, out s)) parts.Children.Add(s[0] == '#' ? Sign(s.Substring(1), u, cx, ey) : KeyFont.Text(s, u * 0.112, cx, ey, w2, s.Length > 5 ? 0.86 : 0.95));
                     if (parts.Children.Count > 0) { parts.Freeze(); subs[k] = parts; }
                 }
             }
-            logoBox = new Rect(ox + 17.12 * u, oy + 0.12 * u, 1.18 * u, 0.62 * u); wheel = new Rect(ox + 18.42 * u, oy + 0.08 * u, 0.78 * u, 0.72 * u); strip = new Rect(ox + 15.045 * u, oy + 1.5 * u, 0.16 * u, 2.7 * u); stripText = new GeometryGroup(); int row = 0; foreach (var c in "\u2022ASFW") stripText.Children.Add(Label(c.ToString(), u * 0.1, strip.X + strip.Width / 2, strip.Y + u * (0.14 + 0.2 * row++), 1.1)); foreach (var c in "123") stripText.Children.Add(Label(c.ToString(), u * 0.1, strip.X + strip.Width / 2, strip.Y + u * (2.1 + 0.2 * (row++ - 5)), 1.1)); stripText.Freeze();
-            edge = Layout.Keys.Select((q, i) => q.Id == "Logo" ? null : R(new Rect(ox + (q.X + q.W / 2) * u - u * 0.2, oy + q.Y * u, u * 0.4, u * 0.05), u * 0.025)).ToArray();
-            double lx = logoBox.X + logoBox.Width / 2, ly = logoBox.Y + logoBox.Height / 2, z = u * 0.0042;
-            var g = Geometry.Parse("M-97,-37 L-37,-7 L2,2 L-10,17 L-55,8 Z M-80,6 L-32,22 L-22,31 L-55,25 Z M-14,24 C0,-10 40,-40 95,-46 C100,-20 88,10 68,26 C45,42 15,46 -2,42 Z M20,25 C30,5 48,-9 68,-14 C66,4 56,18 44,25 Z").Clone();
-            var tg = new TransformGroup(); tg.Children.Add(new ScaleTransform(z, z)); tg.Children.Add(new TranslateTransform(lx, ly)); g.Transform = tg; g.Freeze(); logo = g;
+            // Logo-Feld: links eckig, rechts rund, daneben das Riffelrad
+            logoBox = new Rect(ox + 17.12 * u, oy + 0.07 * u, 1.24 * u, 0.86 * u); wheel = new Rect(ox + 18.46 * u, oy + 0.09 * u, 0.92 * u, 0.82 * u);
+            var bd = new Rect(logoBox.X + u * 0.06, logoBox.Y + u * 0.04, u * 1.1, u * 0.6); double q0 = bd.Height / 2, q1 = u * 0.09; var bg = new StreamGeometry();
+            using (var c = bg.Open()) { c.BeginFigure(new Point(bd.X + q1, bd.Y), true, true); c.LineTo(new Point(bd.Right - q0, bd.Y), true, false); c.ArcTo(new Point(bd.Right - q0, bd.Bottom), new Size(q0, q0), 0, false, SweepDirection.Clockwise, true, false); c.LineTo(new Point(bd.X + q1, bd.Bottom), true, false); c.ArcTo(new Point(bd.X, bd.Bottom - q1), new Size(q1, q1), 0, false, SweepDirection.Clockwise, true, false); c.LineTo(new Point(bd.X, bd.Y + q1), true, false); c.ArcTo(new Point(bd.X + q1, bd.Y), new Size(q1, q1), 0, false, SweepDirection.Clockwise, true, false); }
+            bg.Freeze(); badge = bg; logo = KeyFont.Eye(bd.X + bd.Width * 0.46, bd.Y + bd.Height * 0.5, u * 0.82);
+            // Anzeigeleiste vom Foto: Num, Caps, Scroll, Fn, Windows; erstes Feld ROG und die vier Rad-Modi; zweites Feld Bluetooth 1 bis 3
+            strip = new Rect(ox + 15.115 * u, oy + 1.57 * u, 0.27 * u, 2.52 * u); double sx = strip.X + strip.Width / 2, t0 = strip.Y, sw = Math.Max(0.9, u * 0.021); Func<string, double, Geometry> mark = (z, at) => KeyFont.Text(z, u * 0.092, sx, t0 + u * at, sw);
+            Func<double, double, Geometry> pill = (a, b) => R(new Rect(sx - u * 0.09, t0 + u * a, u * 0.18, u * (b - a)), u * 0.09); spot = Join(pill(0.956, 1.735), pill(1.78, 2.48));
+            stripText = new Geometry[] { mark("1", 0.09), mark("A", 0.274), mark("S", 0.456), mark("F", 0.64), mark("W", 0.824), Sign("v", u, sx, t0 + u * 1.17), Sign("p", u * 0.62, sx, t0 + u * 1.326), Sign("s", u, sx, t0 + u * 1.488), mark("M", 1.644), KeyFont.Eye(sx, t0 + u * 1.044, u * 0.15), KeyFont.Text("\u16d2", u * 0.12, sx, t0 + u * 1.89, sw * 0.7), mark("1", 2.044), mark("2", 2.21), mark("3", 2.397) };
+        }
+        static Geometry Join(params Geometry[] a) { var g = new GeometryGroup { FillRule = FillRule.Nonzero }; foreach (var x in a) g.Children.Add(x); g.Freeze(); return g; }
+        // Nebenzeichen: was die Kappenschrift nicht hat, kommt aus der Windows-Schrift
+        static Geometry Small(string s, double u, double cx, double cy) { return KeyFont.Has(s) ? KeyFont.Text(s, u * 0.145, cx, cy, Math.Max(1, u * 0.024)) : Label(s, u * (s == "\u00b2" || s == "\u00b3" ? 0.24 : 0.205), cx, cy + (s == "\u00b2" || s == "\u00b3" ? u * 0.03 : 0), 1.12); }
+        // Zeichen vorn an der Kante
+        static Geometry Sign(string s, double u, double x, double y)
+        {
+            double a = u * 0.07;
+            if (s == "o") { var e = new EllipseGeometry(new Point(x, y), a * 0.85, a * 0.85); e.Freeze(); return e; }
+            if (s == "p") return Join(Poly(x - a * 1.7, y - a, x - a * 0.1, y, x - a * 1.7, y + a), R(new Rect(x + a * 0.35, y - a, a * 0.5, a * 2), 0), R(new Rect(x + a * 1.25, y - a, a * 0.5, a * 2), 0));
+            if (s == "v") return Join(Poly(x - a * 0.95, y - a * 0.35, x - a * 0.5, y - a * 0.35, x + a * 0.15, y - a * 0.9, x + a * 0.15, y + a * 0.9, x - a * 0.5, y + a * 0.35, x - a * 0.95, y + a * 0.35), Poly(x + a * 0.5, y - a * 0.5, x + a * 0.85, y - a * 0.3, x + a * 0.85, y + a * 0.3, x + a * 0.5, y + a * 0.5));
+            if (s == "s") { var l = new StreamGeometry(); using (var c = l.Open()) foreach (int d in new[] { -2, -1, 0, 1, 2 }) { double w = d * 0.72; c.BeginFigure(new Point(x + Math.Sin(w) * a * 0.75, y + a * 0.3 - Math.Cos(w) * a * 0.75), false, false); c.LineTo(new Point(x + Math.Sin(w) * a * 1.35, y + a * 0.3 - Math.Cos(w) * a * 1.35), true, false); } return Join(Poly(x - a * 0.5, y + a * 0.15, x + a * 0.5, y + a * 0.15, x + a * 0.75, y + a * 0.75, x - a * 0.75, y + a * 0.75), Stroke(l, Math.Max(0.8, u * 0.018))); }
+            if (s == "G") return Join(Flag(x - a * 1.1, y, a * 0.95), KeyFont.Text("G", a * 1.7, x + a * 1.1, y, Math.Max(1, u * 0.022)));
+            if (s == "m") { var g = Geometry.Parse("F1 M-10,10 C-11,-3 -7,-11 0,-11 C7,-11 11,-3 10,10 L5,10 L6.5,1 L-6.5,1 L-5,10 Z M-6,-2.5 L6,-2.5 C5,-6 3,-7.5 0,-7.5 C-3,-7.5 -5,-6 -6,-2.5 Z M-3,4 L3,4 L2,10 L-2,10 Z").Clone(); var t = new TransformGroup(); t.Children.Add(new ScaleTransform(a / 9, a / 9)); t.Children.Add(new TranslateTransform(x, y)); g.Transform = t; g.Freeze(); return g; }
+            return Icon(s, u * 0.185, x, y);
         }
         static Geometry Stroke(Geometry g, double w, bool full = false) { var p = new Pen(Brushes.White, w) { StartLineCap = PenLineCap.Flat, LineJoin = PenLineJoin.Miter }; var o = g.GetWidenedPathGeometry(p); o.Freeze(); return o; }
         static Geometry Arrow(double x, double y, double w, bool hook)
         {
-            var g = new StreamGeometry(); double a = w * 0.17; using (var c = g.Open()) { if (hook) { c.BeginFigure(new Point(x + w / 2, y - a * 1.5), false, false); c.LineTo(new Point(x + w / 2, y), true, false); } else c.BeginFigure(new Point(x + w / 2, y), false, false); c.LineTo(new Point(x - w / 2, y), true, false); c.BeginFigure(new Point(x - w / 2 + a * 1.3, y - a), false, false); c.LineTo(new Point(x - w / 2, y), true, false); c.LineTo(new Point(x - w / 2 + a * 1.3, y + a), true, false); }
-            return Stroke(g, Math.Max(1.2, w * 0.075));
+            var g = new StreamGeometry(); double a = w * 0.115, l = x - w / 2, t = Math.Max(1.3, w * 0.085);
+            using (var c = g.Open()) { if (hook) { c.BeginFigure(new Point(x + w / 2, y - w * 0.19), false, false); c.LineTo(new Point(x + w / 2, y), true, false); } else c.BeginFigure(new Point(x + w / 2, y), false, false); c.LineTo(new Point(l + a * 1.8, y), true, false); }
+            return Join(Stroke(g, t), Poly(l, y, l + a * 2.7, y - a, l + a * 2.2, y, l + a * 2.7, y + a));
         }
         static Geometry Chevron(double x, double y, double a, string d)
         {
             double dx = d == "Left" ? -1 : d == "Right" ? 1 : 0, dy = d == "Up" ? -1 : d == "Down" ? 1 : 0; var g = new StreamGeometry();
             using (var c = g.Open()) { c.BeginFigure(new Point(x - dx * a * 0.6 - dy * a, y - dy * a * 0.6 - dx * a), false, false); c.LineTo(new Point(x + dx * a * 0.6, y + dy * a * 0.6), true, false); c.LineTo(new Point(x - dx * a * 0.6 + dy * a, y - dy * a * 0.6 + dx * a), true, false); }
-            return Stroke(g, Math.Max(1.2, a * 0.38));
+            return Stroke(g, Math.Max(1.4, a * 0.5));
         }
         static Geometry Glyphs(string s, Typeface face, double size, double cx, double cy, double wide)
         {
@@ -217,30 +251,23 @@ namespace Cockpit
         }
         static Geometry Shift(double x, double y, double a) { return Stroke(Poly(x, y - a, x + a * 1.05, y + a * 0.05, x + a * 0.5, y + a * 0.05, x + a * 0.5, y + a * 0.85, x - a * 0.5, y + a * 0.85, x - a * 0.5, y + a * 0.05, x - a * 1.05, y + a * 0.05), Math.Max(1, a * 0.28), true); }
         static Geometry Flag(double x, double y, double a) { var g = new GeometryGroup(); double s = a * 0.92; foreach (int i in new[] { -1, 0 }) foreach (int j in new[] { -1, 0 }) g.Children.Add(new RectangleGeometry(new Rect(x + i * a + (i == 0 ? a - s : 0), y + j * a + (j == 0 ? a - s : 0), s, s))); g.Freeze(); return g; }
-        // Leertaste: das gestrichelte ROG-Muster, von deinem Foto abgenommen (Breite 0..1, Hoehe 0..1)
-        static readonly Geometry[] Slash = { Poly(150, 0, 176, 0, 243, 800, 222, 800, 180, 400), Poly(228, 100, 398, 0, 379, 280, 345, 550, 301, 1000, 272, 1000, 248, 420), Poly(417, 0, 534, 0, 485, 320, 403, 980, 325, 980, 354, 550), Poly(505, 280, 549, 0, 653, 0, 641, 420, 587, 950, 532, 950, 587, 440, 600, 250, 490, 360) };
-        static Geometry Bar(Rect b, double u)
-        {
-            var g = new GeometryGroup { FillRule = FillRule.Nonzero }; double px = Math.Max(2.6, u * 0.07), py = Math.Max(2.2, u * 0.052), h = b.Height * 0.86, y0 = b.Y + b.Height * 0.07; int row = 0;
-            for (double y = 0; y < h; y += py, row++) for (double x = b.Width * 0.14 + (row % 2) * px / 2; x < b.Width * 0.67; x += px) { var p = new Point((x + px * 0.35) / b.Width * 1000, (y + py * 0.3) / h * 1000); if (Slash.Any(s => s.FillContains(p))) g.Children.Add(new RectangleGeometry(new Rect(b.X + x, y0 + y, px * 0.72, py * 0.6))); }
-            g.Children.Add(Glyphs("ROG", new Typeface(new FontFamily("ROG Fonts, Bahnschrift"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal), u * 0.17, b.X + b.Width * 0.765, b.Y + b.Height * 0.5, 1)); g.Freeze(); return g;
-        }
-
         // Pro Bild aendern sich nur zwei winzige Farbbilder. Neu gezeichnet wird erst, wenn eine Taste gedrueckt wird oder die Groesse wechselt.
         public void Refresh()
         {
             var f = Frame; if (f == null) return; string st = State(); bool same = shown != null && st == stateNow;
-            if (shown != f && !Same(shown, f)) { var c = new Color[Layout.Keys.Count]; for (int i = 0; i < f.Length; i++) c[Layout.Leds[i].Key] = Color.FromRgb(f[i].R, f[i].G, f[i].B); col = c; map.Fill(c); ink.Solid(c); if (st.Length > 3) same = false; }
+            if (shown != f && !Same(shown, f)) { var c = new Color[Layout.Keys.Count]; for (int i = 0; i < f.Length; i++) c[Layout.Leds[i].Key] = Color.FromRgb(f[i].R, f[i].G, f[i].B); col = c; map.Fill(c); ink.Solid(c.Select(Ink).ToArray()); if (st.Length > Head) same = false; }
             shown = f; if (!same) { stateNow = st; InvalidateVisual(); }
         }
+        // Die Schrift strahlt auf dem Foto heller als das Blech. Ist die Lampe aus, bleibt sie grau lesbar
+        static Color Ink(Color c) { int m = Math.Max(c.R, Math.Max(c.G, c.B)); double t = 0.34 * Math.Min(1, m / 120.0); Func<byte, byte> f = v => (byte)Math.Max(m < 90 ? 90 - m * 0.5 : 0, v + (255 - v) * t); return Color.FromRgb(f(c.R), f(c.G), f(c.B)); }
         static bool Same(Rgb[] a, Rgb[] b) { if (a == null || a.Length != b.Length) return false; for (int i = 0; i < a.Length; i++) if (a[i].R != b[i].R || a[i].G != b[i].G || a[i].B != b[i].B) return false; return true; }
-        string State()
+        const int Head = 6; string State()
         {
-            string t = (CapsOn != null && CapsOn() ? "1" : "0") + (MuteOn != null && MuteOn() ? "1" : "0") + "|";
+            string t = (CapsOn != null && CapsOn() ? "1" : "0") + (MuteOn != null && MuteOn() ? "1" : "0") + (WinOn != null && WinOn() ? "1" : "0") + (NumOn != null && NumOn() ? "1" : "0") + (WheelMode != null ? (WheelMode() + 1).ToString() : "0") + "|";
             if (Pressed != null) for (int k = 0; k < Layout.Keys.Count; k++) if (Pressed(k)) t += k + ","; if (Tested != null && Tested.Count > 0) t += "t" + string.Join(",", Tested); return t;
         }
 
-        void Cap(DrawingContext dc, int k, bool down) { dc.DrawGeometry(down ? TopDown : Top, TopPen, top[k]); Geometry g; if (subs.TryGetValue(k, out g)) dc.DrawGeometry(Dim, null, g); }
+        void Cap(DrawingContext dc, int k, bool down) { dc.DrawGeometry(down ? TopDown : Top, TopPen, top[k]); Geometry g; string id = Layout.Keys[k].Id; if (id == "Space") dc.DrawGeometry(Weave, null, grain); if (id == "F" || id == "J" || id == "N5") { var b = top[k].Bounds; double w = unit * 0.17; dc.DrawRoundedRectangle(Dent, null, new Rect(b.X + (b.Width - w) / 2, b.Bottom - unit * 0.085, w, Math.Max(1.2, unit * 0.028)), 1, 1); } if (subs.TryGetValue(k, out g)) dc.DrawGeometry(Dim, null, g); }
         ImageSource Bake(double z, Action<DrawingContext> draw)
         {
             var v = new DrawingVisual(); using (var d = v.RenderOpen()) draw(d); var b = new RenderTargetBitmap((int)Math.Ceiling(ActualWidth * z), (int)Math.Ceiling(ActualHeight * z), 96 * z, 96 * z, PixelFormats.Pbgra32); b.Render(v); b.Freeze(); return b;
@@ -249,24 +276,22 @@ namespace Cockpit
         void BakeAll()
         {
             double u = unit; var src = PresentationSource.FromVisual(this); double z = src != null && src.CompositionTarget != null ? src.CompositionTarget.TransformToDevice.M11 : 1;
-            var spark = new SolidColorBrush(Color.FromArgb(180, 255, 255, 255)); spark.Freeze(); var hot = new SolidColorBrush(Color.FromArgb(118, 255, 255, 255)); hot.Freeze(); var rim = new SolidColorBrush(Color.FromArgb(26, 255, 255, 255)); rim.Freeze();
+            var rim = new SolidColorBrush(Color.FromArgb(26, 255, 255, 255)); rim.Freeze();
             caps = Bake(z, dc =>
             {
                 for (int k = 0; k < outer.Length; k++) if (outer[k] != null) { dc.DrawGeometry(Side, null, outer[k]); Cap(dc, k, false); }
-                for (int k = 0; k < edge.Length; k++) if (edge[k] != null) dc.DrawGeometry(spark, null, edge[k]);
-                dc.DrawRoundedRectangle(Badge, EdgePen, logoBox, u * 0.12, u * 0.12);
-                dc.DrawRoundedRectangle(WheelB, EdgePen, wheel, u * 0.06, u * 0.06); for (int i = 1; i < 10; i++) { double y = wheel.Y + wheel.Height * i / 10; dc.DrawLine(Ridge, new Point(wheel.X + 1, y), new Point(wheel.Right - 1, y)); }
-                dc.DrawRoundedRectangle(Strip, EdgePen, strip, strip.Width / 2, strip.Width / 2); dc.DrawGeometry(StripDim, null, stripText);
+                dc.DrawRoundedRectangle(Block, EdgePen, logoBox, u * 0.1, u * 0.1); dc.DrawGeometry(Badge, TopPen, badge);
+                dc.DrawRoundedRectangle(WheelB, EdgePen, wheel, u * 0.06, u * 0.06); for (int i = 1; i < 12; i++) { double y = wheel.Y + wheel.Height * i / 12; dc.DrawLine(Ridge, new Point(wheel.X + 1, y), new Point(wheel.Right - 1, y)); }
+                dc.DrawRoundedRectangle(StripTop, EdgePen, strip, strip.Width / 2, strip.Width / 2); dc.DrawGeometry(Strip, null, spot); foreach (var g in stripText) dc.DrawGeometry(StripDim, null, g);
             });
             var m = Bake(z, dc =>
             {
                 for (int k = 0; k < outer.Length; k++)
                 {
-                    if (outer[k] == null) continue; Geometry g; var low = new LinearGradientBrush(Color.FromArgb(0, 255, 255, 255), Color.FromArgb((byte)(Open.Contains(Layout.Keys[k].Id) ? 120 : 34), 255, 255, 255), 90);
+                    if (outer[k] == null) continue; Geometry g; var low = new LinearGradientBrush(Color.FromArgb(0, 255, 255, 255), Color.FromArgb((byte)(Open.Contains(Layout.Keys[k].Id) ? 84 : 34), 255, 255, 255), 90);
                     dc.DrawGeometry(rim, null, Geometry.Combine(outer[k], top[k], GeometryCombineMode.Exclude, null)); dc.PushClip(Geometry.Combine(front[k], top[k], GeometryCombineMode.Exclude, null)); dc.DrawGeometry(low, null, front[k]); dc.Pop();
                     if (labels.TryGetValue(k, out g)) dc.DrawGeometry(Brushes.White, null, g);
                 }
-                for (int k = 0; k < edge.Length; k++) if (edge[k] != null) dc.DrawGeometry(hot, null, edge[k]);
                 dc.DrawGeometry(Brushes.White, null, logo);
             });
             mask = new ImageBrush(m) { ViewboxUnits = BrushMappingMode.RelativeToBoundingBox, ViewportUnits = BrushMappingMode.Absolute, Viewport = new Rect(0, 0, m.Width, m.Height), Stretch = Stretch.Fill }; mask.Freeze();
@@ -285,16 +310,16 @@ namespace Cockpit
             // Gedrueckte und getestete Tasten sind wenige, die kommen einzeln darueber
             for (int k = 0; k < outer.Length; k++)
             {
-                if (outer[k] == null) continue; bool down = Pressed != null && Pressed(k), done = Tested != null && Tested.Contains(k); if (!down && !done) continue; var lit = new SolidColorBrush(col[k]); lit.Freeze(); Geometry g;
+                if (outer[k] == null) continue; bool down = Pressed != null && Pressed(k), done = Tested != null && Tested.Contains(k); if (!down && !done) continue; var lit = new SolidColorBrush(Ink(col[k])); lit.Freeze(); Geometry g;
                 if (down) { dc.DrawGeometry(Side, null, outer[k]); dc.PushTransform(new TranslateTransform(0, u * 0.05)); Cap(dc, k, true); if (labels.TryGetValue(k, out g)) dc.DrawGeometry(lit, null, g); }
                 if (done) { var t = top[k].Bounds; dc.DrawEllipse(lit, null, new Point(t.Right - u * 0.1, t.Top + u * 0.1), u * 0.05, u * 0.05); }
                 if (down) dc.Pop();
             }
-            double sx = strip.X + strip.Width / 2;
-            if (CapsOn != null && CapsOn()) dc.DrawEllipse(Brushes.White, null, new Point(sx, strip.Y + u * 0.14), u * 0.05, u * 0.05);
-            if (MuteOn != null && MuteOn()) dc.DrawEllipse(Red, null, new Point(sx, strip.Y + u * 1.5), u * 0.05, u * 0.05);
+            if (CapsOn != null && CapsOn()) dc.DrawGeometry(Brushes.White, null, stripText[1]); if (WinOn != null && WinOn()) dc.DrawGeometry(Brushes.White, null, stripText[4]); if (NumOn != null && NumOn()) dc.DrawGeometry(Brushes.White, null, stripText[0]);
+            int wm = WheelMode == null ? -1 : WheelMode(); if (wm >= 0 && wm < 4) dc.DrawGeometry(Brushes.White, null, stripText[5 + wm]);
+            if (MuteOn != null && MuteOn()) dc.DrawEllipse(Red, null, new Point(strip.X + strip.Width / 2, strip.Y + u * 1.757), u * 0.07, u * 0.035);
         }
-        static readonly Brush Red = U.Brush("#FF3B3B"), StripDim = U.Brush("#6A6A6F");
+        static readonly Brush Red = U.Brush("#FF7A2A"), StripDim = U.Brush("#8C8C93"), StripTop = U.Brush("#333337");
 
         int Hit(Point p)
         {

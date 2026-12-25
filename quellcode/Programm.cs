@@ -279,7 +279,7 @@ namespace Cockpit
             switch (what)
             {
                 case "play": Media(0xB3); break; case "next": Media(0xB0); break; case "prev": Media(0xB1); break; case "louder": Media(0xAF); break; case "quieter": Media(0xAE); break; case "mute": Media(0xAD); break;
-                case "splouder": Spot("hoch"); break; case "spquieter": Spot("runter"); break; case "spnext": Spot("weiter"); break; case "spprev": Spot("zurueck"); break; case "spopen": Spot("auf"); break;
+                case "splouder": Spot("hoch"); break; case "spquieter": Spot("runter"); break; case "spnext": Spot("weiter"); break; case "spprev": Spot("zurueck"); break; case "spopen": Spot("auf"); break; case "spplay": Spot("pause"); break;
                 case "mic": Audio.ToggleMic(); break; case "shot": Player.Play(Combo("shot", "Win LShift S")); break; case "desktop": Player.Play(Combo("desktop", "Win D")); break; case "lock": Native.LockWorkStation(); break;
                 case "tasks": Open("taskmgr.exe"); break; case "calc": Open("calc.exe"); break; case "lightnext": Next(1); break; case "lightprev": Next(-1); break; case "lightoff": if (Cfg.Light > 0) { lightWas = Cfg.Light; SetLight(0); } else SetLight(lightWas); break;
             }

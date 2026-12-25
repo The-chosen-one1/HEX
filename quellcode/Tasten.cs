@@ -25,7 +25,7 @@ namespace Cockpit
     {
         public static readonly string[][] Actions = {
             new[]{"play","Play / Pause","Musik"}, new[]{"next","Nächstes Lied","Musik"}, new[]{"prev","Voriges Lied","Musik"}, new[]{"louder","Lauter","Musik"}, new[]{"quieter","Leiser","Musik"}, new[]{"mute","Ton stumm","Musik"},
-            new[]{"spopen","Spotify nach vorne","Nur Spotify"}, new[]{"spnext","Nächster Song","Nur Spotify"}, new[]{"spprev","Letzter Song","Nur Spotify"}, new[]{"splouder","Spotify lauter","Nur Spotify"}, new[]{"spquieter","Spotify leiser","Nur Spotify"},
+            new[]{"spopen","Spotify öffnen / minimieren","Nur Spotify"}, new[]{"spplay","Pause / Weiter","Nur Spotify"}, new[]{"spnext","Nächster Song","Nur Spotify"}, new[]{"spprev","Letzter Song","Nur Spotify"}, new[]{"splouder","Spotify lauter","Nur Spotify"}, new[]{"spquieter","Spotify leiser","Nur Spotify"},
             new[]{"mic","Mikro stumm / an","PC"}, new[]{"shot","Bildschirm-Ausschnitt","PC"}, new[]{"desktop","Desktop zeigen","PC"}, new[]{"lock","PC sperren","PC"}, new[]{"tasks","Task-Manager","PC"}, new[]{"calc","Rechner","PC"},
             new[]{"lightnext","Nächstes Licht","Licht und Taste"}, new[]{"lightprev","Voriges Licht","Licht und Taste"}, new[]{"lightoff","Licht aus / an","Licht und Taste"}, new[]{"nothing","Taste ausschalten","Licht und Taste"} };
         public static string ActionName(string id) { var a = Actions.FirstOrDefault(x => x[0] == id); return a == null ? "Noch nichts gewählt" : a[1]; }

@@ -98,6 +98,8 @@ namespace Cockpit
             }, IntPtr.Zero); return best;
         }
         static void Command(IntPtr h, int nr) { PostMessage(h, 0x0319, h, new IntPtr(nr << 16)); }
+        public static bool Playing(IntPtr h) { return Title(h).Contains(" - "); }     // laeuft ein Lied, steht es im Fenstertitel
+        public static bool? PlayPause() { var h = Window(); if (h == IntPtr.Zero) return null; bool was = Playing(h); Command(h, 14); for (int i = 0; i < 20 && Playing(h) == was; i++) Thread.Sleep(50); return Playing(h); }
         public static bool Next() { var h = Window(); if (h == IntPtr.Zero) return false; Command(h, 11); return true; }
         // Mitten im Lied springt „zurueck“ erst an den Anfang. Bleibt der Titel gleich, kommt deshalb ein zweites Mal.
         public static bool Previous()
@@ -108,6 +110,7 @@ namespace Cockpit
         public static void Show()
         {
             var h = Window(); if (h == IntPtr.Zero || !IsWindowVisible(h)) { App.Open("spotify:"); return; }
+            if (Native.GetForegroundWindow() == h && !IsIconic(h)) { Native.ShowWindow(h, 6); return; }     // schon vorne: minimieren
             if (IsIconic(h)) Native.ShowWindow(h, 9); Send.Nudge(); SetForegroundWindow(h); Thread.Sleep(200); if (Native.GetForegroundWindow() != h) App.Open("spotify:");
         }
     }
@@ -192,22 +195,24 @@ namespace Cockpit
             {
                 try
                 {
-                    if (what == "auf") { Spotify.Show(); return; } bool ok = what == "weiter" ? Spotify.Next() : Spotify.Previous();
+                    if (what == "auf") { Spotify.Show(); return; } if (what == "pause") { var on = Spotify.PlayPause(); Back(() => Osd.Say(on == null ? "Spotify ist nicht offen" : on == true ? "Spotify läuft" : "Spotify Pause", "#1ED760")); return; } bool ok = what == "weiter" ? Spotify.Next() : Spotify.Previous();
                     Back(() => Osd.Say(!ok ? "Spotify ist nicht offen" : what == "weiter" ? "Nächster Song" : "Letzter Song", "#1ED760"));
                 }
                 catch (Exception ex) { Log.Write("Spotify: " + ex.Message); }
             });
         }
         bool spotMixer;     // HEX hat Spotify in Windows leiser gemacht. Sobald der Balken wieder erreichbar ist, geht das zurueck auf voll
-        // Einmal tippen: weiter. Zweimal: zurueck. Halten: Spotify nach vorne.
-        bool pressDown, pressHeld, tapWait; int pressNo, tapNo; long pressAt = -100000;
+        // Druecken: einmal, zweimal, dreimal oder halten, was dann passiert steht in den Einstellungen. Auf ein weiteres Tippen wartet HEX nur, wenn es belegt ist.
+        public static readonly string[][] TapActs = { new[] { "spnext", "Nächster Song" }, new[] { "spprev", "Letzter Song" }, new[] { "spplay", "Pause / Weiter" }, new[] { "spopen", "Spotify auf / zu" }, new[] { "mic", "Mikro an / aus" }, new[] { "lightoff", "Licht an / aus" }, new[] { "", "Nichts" } };
+        void TapDo(string id) { if (string.IsNullOrEmpty(id)) return; Do(id); }
+        bool pressDown, pressHeld; int pressNo, tapNo, taps; long pressAt = -100000;
         public void WheelPress(bool isDown)
         {
-            if (isDown) { pressDown = true; pressHeld = false; pressAt = Environment.TickCount; int n = ++pressNo; After(550, () => { if (pressDown && n == pressNo) { pressHeld = true; tapWait = false; Spot("auf"); } }); return; }
-            if (!pressDown) return; pressDown = false; if (pressHeld) return; if (tapWait) { tapWait = false; Spot("zurueck"); return; }
-            tapWait = true; int t = ++tapNo; After(330, () => TapEnd(t));
+            if (isDown) { pressDown = true; pressHeld = false; pressAt = Environment.TickCount; int n = ++pressNo; After(550, () => { if (pressDown && n == pressNo) { pressHeld = true; taps = 0; TapDo(Cfg.TapHold); } }); return; }
+            if (!pressDown) return; pressDown = false; if (pressHeld) return; int t = ++tapNo; if (++taps >= (!string.IsNullOrEmpty(Cfg.TapThree) ? 3 : !string.IsNullOrEmpty(Cfg.TapTwo) ? 2 : 1)) { TapFire(); return; } After(330, () => TapEnd(t));
         }
-        void TapEnd(int t) { if (!tapWait || t != tapNo) return; if (pressDown) { After(60, () => TapEnd(t)); return; } tapWait = false; Spot("weiter"); }
+        void TapEnd(int t) { if (taps == 0 || t != tapNo) return; if (pressDown) { After(60, () => TapEnd(t)); return; } TapFire(); }
+        void TapFire() { int n = taps; taps = 0; TapDo(n == 1 ? Cfg.TapOne : n == 2 ? Cfg.TapTwo : Cfg.TapThree); }
         // Die Tastatur meldet Druecken (72 02) und Loslassen (72 00) selbst. Das zaehlt nur, wenn Windows den Druck nicht schon als Maustaste gebracht hat.
         bool repDown, upEarly; long mouseAt = -100000;
         public void MousePress(bool isDown) { if (isDown) mouseAt = Environment.TickCount; WheelPress(isDown); }

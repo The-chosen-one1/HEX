@@ -185,7 +185,7 @@ namespace Cockpit
                 int head = 8 + 2 * IntPtr.Size, size = 512; if (Native.GetRawInputData(l, 0x10000003, buf, ref size, head) <= 0) return;
                 if (Marshal.ReadInt32(buf) == 0) { if ((Marshal.ReadInt16(buf, head + 4) & 0x0C00) != 0) app.WheelScroll(); return; }
                 if (Marshal.ReadInt32(buf) == 2 && Marshal.ReadInt32(buf, head) >= 3 && Marshal.ReadByte(buf, head + 8) == 1) { int a = Marshal.ReadByte(buf, head + 9), b = Marshal.ReadByte(buf, head + 10); if ((b & 6) != 0) app.WheelMedia(0); else if ((a & 0xC0) != 0) app.WheelMedia(1); }
-                if (Marshal.ReadInt32(buf) != 1 || Marshal.ReadIntPtr(buf, 8) == IntPtr.Zero && app.Player.Recent) return;     // eigene Makros nicht wieder selbst lesen
+                if (Marshal.ReadInt32(buf) != 1 || Marshal.ReadIntPtr(buf, 8) == IntPtr.Zero && Marshal.ReadInt32(buf, head + 12) == Send.Mark) return;     // eigene Makros nicht wieder selbst lesen
                 int make = (ushort)Marshal.ReadInt16(buf, head), flags = Marshal.ReadInt16(buf, head + 2), vk = (ushort)Marshal.ReadInt16(buf, head + 6);
                 if (vk == 255 || make == 0) return;                       // kuenstliche Zwischenmeldungen
                 app.Key(((flags & 2) != 0 ? "E0" : "") + (make & 0x7F).ToString("X2"), (flags & 1) == 0);
@@ -208,14 +208,14 @@ namespace Cockpit
             if ((scan == "3A" || scan == "45") && isDown && sink != null) After(40, () => ReadLocks(false));
             int k; if (Layout.ByScan.TryGetValue(scan, out k)) { if (isDown) Engine.KeyDown(k); if (KeySeen != null) KeySeen(k, isDown); }
             if (loud != null && isDown && !held.Contains(scan) && KeyTools.Keys(loud.Key).Length == 1 && KeyTools.Scan(loud.Key) == scan) Player.Stop();     // nochmal druecken haelt an
-            if (isDown) Leak(scan); bool fresh = isDown ? held.Add(scan) : held.Remove(scan); if (fresh) Chords(isDown, scan);
+            if (isDown) Leak(scan); string twin = Twin(scan); bool fresh = isDown ? held.Add(scan) : held.Remove(scan) | (twin != null && eaten.Remove(twin) && held.Remove(twin)); if (!isDown) eaten.Remove(scan); if (fresh) Chords(isDown, scan); if (fresh && isDown) PadHit(scan);
             if (learning != null)
             {
                 if (isDown) learnMax.Add(scan);
-                else if (held.Count == 0 && learnMax.Count > 0) { Cfg.MicCombo = learnMax.ToList(); Save(); EndLearn(true); }
+                else if (held.Count == 0 && learnMax.Count > 0) { Cfg.MicCombo = learnMax.All(x => KeyTools.ModOfScan(x) != 0) ? new List<string> { "E05B", "38", "32" } : learnMax.ToList(); Save(); EndLearn(true); }
                 return;
             }
-            if (isDown && fresh && Cfg.MicKeyOn && Cfg.MicCombo.Contains(scan) && Cfg.MicCombo.All(held.Contains)) MicKey();
+            if (isDown && fresh && Cfg.MicKeyOn && Cfg.MicCombo.Contains(scan) && Cfg.MicCombo.All(held.Contains) && Cfg.MicCombo.Any(x => KeyTools.ModOfScan(x) == 0)) MicKey();     // nur Win + Alt reicht nicht: das schicken auch Fn + F2, F3 und F4
         }
 
         // Beide Wege koennen denselben Druck melden, deshalb zaehlt er nur einmal.
@@ -232,7 +232,8 @@ namespace Cockpit
                 After(200, () => { if (!Within(winSeen, 400) && !Within(lockAt, 400) && !Engine.WinLock) SetWinLock(true); });   // gedrueckt, aber Windows merkt nichts: gesperrt
             for (int i = 0; i < 4; i++) if (now.Contains(Arrow(i)) && !phys.Contains(Arrow(i)) && Cfg.FnArrows && Cfg.LightOn && learning == null) { int a = i, at = Environment.TickCount; After(50, () => ArrowCheck(a, at)); }
             if (now.Contains(KeyA) && now.Contains(KeyD) && !(phys.Contains(KeyA) && phys.Contains(KeyD))) After(45, TapLook);
-            phys = now;
+            var was = phys; phys = now; foreach (int k in was) if (k >= 0 && !now.Contains(k)) { string sc = Layout.Keys[k].Scan.Split(' ')[0]; if (eaten.Remove(sc)) held.Remove(sc); }
+            if (chords.Count > 0 && Recording == null && learning == null && !now.SetEquals(was)) Chords(now.Any(k => !was.Contains(k)), null);
         }
 
         // ---------- Speed Tap ----------
@@ -284,10 +285,13 @@ namespace Cockpit
         // Kombis mit mehreren normalen Tasten, zum Beispiel Alt + M + Q. Windows kennt nur eine Taste pro Kuerzel, darum zaehlt HEX selbst mit, was gehalten wird.
         // Fehlt nur noch eine Taste, wird genau die kurz als Kuerzel angemeldet, damit sie nicht zusaetzlich im Programm vorne landet.
         List<KeyRule> chords = new List<KeyRule>(); string chordOn; List<string> caught = new List<string>();
-        int HeldMods() { int m = 0; foreach (var h in held) m |= KeyTools.ModOfScan(h); return m; }
-        List<string> HeldKeys() { int k; return held.Where(h => KeyTools.ModOfScan(h) == 0).Select(h => Layout.ByScan.TryGetValue(h, out k) ? Layout.Keys[k].Id : h).ToList(); }
+        // Was gedrueckt ist, laut Windows und laut Tastatur selbst. Hat ein anderes Programm ein Kuerzel wie Ctrl + Alt + M belegt, verraet Windows die Taste nicht, die Tastatur schon.
+        IEnumerable<string> Down() { return held.Union(phys.Where(k => k >= 0 && k < Layout.Keys.Count).Select(k => Layout.Keys[k].Scan.Split(' ')[0]).Where(x => x != "")); }
+        readonly HashSet<string> eaten = new HashSet<string>();
+        int HeldMods() { int m = 0; foreach (var h in Down()) m |= KeyTools.ModOfScan(h); return m; }
+        List<string> HeldKeys() { int k; return Down().Where(h => KeyTools.ModOfScan(h) == 0).Select(h => Layout.ByScan.TryGetValue(h, out k) ? Layout.Keys[k].Id : h).ToList(); }
         // Rechtes Alt: Windows macht Ctrl + Alt daraus, gemeint ist aber Alt
-        bool RightAlt { get { return held.Contains("E038"); } }
+        bool RightAlt { get { return Down().Contains("E038"); } }
         bool Fits(int want) { int m = HeldMods(); return RightAlt ? (want & 1) != 0 && (want & ~3) == (m & ~3) : want == m; }
         List<KeyValuePair<KeyRule, string>> Missing()
         {
@@ -301,7 +305,7 @@ namespace Cockpit
             var h = HeldKeys(); foreach (var x in chords)
             {
                 var l = KeyTools.Keys(x.Key); if (!Fits(x.Mods) || !h.All(l.Contains)) continue; string m = (RightAlt ? x.Mods | 2 : x.Mods) + " ";
-                if ((x.Mods & ~4) != 0 && !(RightAlt && KeyTools.TypesOnAltGr(l[0]) && l[0] != "M" && l[0] != "2" && l[0] != "3")) r.Add(m + l[0]); if (h.Count == l.Length - 1) r.Add(m + l.First(z => !h.Contains(z)));
+                if ((x.Mods & ~4) != 0 && !(RightAlt && KeyTools.TypesOnAltGr(l[0]) && l[0] != "M" && l[0] != "2" && l[0] != "3")) r.Add(m + l[0]); if (h.Count == l.Length - 1 || h.Count > ((x.Mods & ~4) != 0 ? 0 : 1)) foreach (var z in l) if (!h.Contains(z) || h.Count > 1) r.Add(m + z);     // halbe Kombi liegt schon: den Rest abfangen
             }
             return r;
         }
@@ -328,7 +332,20 @@ namespace Cockpit
             var now = want.Distinct().Take(30).ToList(); if (now.SequenceEqual(caught)) return;
             if (sink != null) { for (int i = 0; i < caught.Count; i++) Native.UnregisterHotKey(sink.Handle, 60 + i); for (int i = 0; i < now.Count; i++) Native.RegisterHotKey(sink.Handle, 60 + i, (uint)int.Parse(now[i].Split(' ')[0]), (uint)KeyTools.Vk(now[i].Split(' ')[1])); } caught = now;
         }
-        void Caught(int vk) { if (chordOn != null) return; var c = Missing().FirstOrDefault(z => KeyTools.Vk(z.Value) == vk); if (c.Key != null) ChordHit(c.Key); else Send.Mask(); }
+        // Ziffernblock und Pfeilblock teilen sich in Windows die Tasten, sobald Num Lock aus ist oder Shift gehalten wird.
+        static string Twin(string scan) { string e = scan.StartsWith("E0") ? scan.Substring(2) : scan; return e.Length == 2 && " 47 48 49 4B 4D 4F 50 51 52 53 ".Contains(" " + e + " ") ? (e == scan ? "E0" + e : e) : null; }
+        // Dann kommt ein Kuerzel auf den Ziffernblock nie an. HEX erkennt die Taste in dem Fall selbst.
+        void PadHit(string scan)
+        {
+            int k; if (loud != null || learning != null || KeysAsleep || Twin(scan) == null && scan != "4C" || scan.StartsWith("E0") || !Layout.ByScan.TryGetValue(scan, out k)) return;
+            string id = Layout.Keys[k].Id; int i = Cfg.Rules.FindIndex(x => x.Key == id && Awake(x) && Fits(x.Mods)); if (i < 0 || HeldKeys().Count != 1) return;
+            bool caps, num = Engine.Num; if (sink != null) Native.Toggles(out caps, out num); if (!num || (HeldMods() & 4) != 0) RuleHit(i);
+        }
+        // Eine abgefangene Taste meldet Windows nur noch als Kuerzel, das normale Mitzaehlen erfaehrt nichts davon. Darum gilt das Kuerzel selbst als gedrueckt.
+        public void Caught(int vk)
+        {
+            string id = caught.Select(c => c.Split(' ')[1]).FirstOrDefault(c => KeyTools.Vk(c) == vk); if (id == null) return; string scan = KeyTools.Scan(id), twin = Twin(scan); int k; if (twin != null && Layout.ByScan.TryGetValue(twin, out k) && phys.Contains(k)) scan = twin; if (held.Add(scan)) { eaten.Add(scan); Send.Mask(); Chords(true, scan); }
+        }
         public Action<string> Did;                  // nur fuer den Selbsttest
         public void Run(KeyRule x)
         {

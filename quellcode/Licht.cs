@@ -146,7 +146,7 @@ namespace Cockpit
                 try { if (File.Exists(f)) { c = Json.Read<Config>(File.ReadAllText(f)); break; } }
                 catch (Exception) { c = null; }
             }
-            bool old = c != null; if (c == null) c = new Config();
+            bool old = c != null; if (c == null) c = new Config(); int had = c.Stand;
             if (c.Profiles == null || c.Profiles.Count == 0) { c.Profiles = Defaults(); c.ActiveId = "wechsel"; c.Stand = 6; }
             if (c.Stand < 2) { if (!c.Profiles.Any(p => p.Id == "eq")) { int i = c.Profiles.FindIndex(p => p.Id == "musik"); c.Profiles.Insert(i < 0 ? c.Profiles.Count : i + 1, Equalizer()); } c.Stand = 2; }
             if (c.Stand < 3) { if (!c.Profiles.Any(p => p.Id == "signal")) c.Profiles.Add(FromSignal()); c.Stand = 3; }
@@ -160,8 +160,8 @@ namespace Cockpit
             if (c.Stand < 6) { foreach (var p in c.Profiles) if (p.Id == "musik2" && p.MusicStyle == "Show") p.MusicStyle = "Live"; c.Stand = 6; }
             if (c.Sets == null) c.Sets = new List<LightSet>(); foreach (var s in c.Sets) if (s.Items == null) s.Items = new List<string>();
             if (c.Stand < 7) { bool known = c.Profiles.Any(p => p.Id == "langsam"); c.Sets.Add(new LightSet { Id = "main", Name = "Main", Items = new List<string> { "musik", "signal", "langsam" }.Where(i => c.Profiles.Any(p => p.Id == i)).ToList() }); if (old && known) c.SetId = "main"; c.Stand = 7; }
-            if (c.Rules == null) c.Rules = new List<KeyRule>(); c.Rules.RemoveAll(x => x == null || KeyTools.Keys(x.Key).Any(k => !Layout.ById.ContainsKey(k)) || KeyTools.Keys(x.Key).Length == 0 && x.Kind != "makro"); if (c.Stand < 8) { foreach (var x in c.Rules) { x.Game = true; if (KeyTools.Keys(x.Key).Length > 1 && (x.Mods & 3) == 3) { x.Mods &= ~2; x.Right = true; } } c.Stand = 8; } if (c.Off == null) c.Off = new List<string>(); foreach (var x in c.Rules) if (x.Key == null) x.Key = "";
-            if (c.MicCombo == null || c.MicCombo.Count == 0) c.MicCombo = new List<string> { "E05B", "38", "32" };   // Win + Alt + M
+            if (c.Rules == null) c.Rules = new List<KeyRule>(); c.Rules.RemoveAll(x => x == null || KeyTools.Keys(x.Key).Any(k => !Layout.ById.ContainsKey(k)) || KeyTools.Keys(x.Key).Length == 0 && x.Kind != "makro"); if (c.Stand < 8) { if (had < 8) foreach (var x in c.Rules) { x.Game = true; if (KeyTools.Keys(x.Key).Length > 1 && (x.Mods & 3) == 3) { x.Mods &= ~2; x.Right = true; } } c.Stand = 8; } if (c.Off == null) c.Off = new List<string>(); foreach (var x in c.Rules) if (x.Key == null) x.Key = "";
+            if (c.MicCombo == null || c.MicCombo.All(x => KeyTools.ModOfScan(x) != 0)) c.MicCombo = new List<string> { "E05B", "38", "32" };   // Win + Alt + M
             foreach (var p in c.Profiles) { if (p.Paint == null) p.Paint = new Dictionary<string, string>(); if (p.Colors == null || p.Colors.Count == 0) p.Colors = new List<string> { "#9000FF" }; }
             return c;
         }

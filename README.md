@@ -14,7 +14,7 @@ Eine kleine Windows-App für die ASUS ROG Strix Scope II 96 (deutsches Layout, p
 - Farben aus SignalRGB übernehmen und eigene Anzeigen darüberlegen
 - Anzeigen für Caps, Num, Windows-Sperre, stummes Mikro und Lautstärke
 - Profile zum Durchschalten, Fn + Pfeile und Rad für Helligkeit
-- Eigene Tastenkombis, auch mit mehreren Tasten wie Alt + M + Q: Aktionen, andere Tasten, Text oder Programme öffnen
+- Eigene Tastenkombis mit bis zu 6 Tasten, zum Beispiel Alt + M + Q, auch ganz ohne Ctrl oder Alt: Aktionen, andere Tasten, Text oder Programme öffnen
 - Spielblocker: für jede Kombi und jedes Makro einzeln festlegen, ob es in Spielen geht
 - Kategorien, die man nicht braucht, lassen sich ausschalten
 - Eigene Funktion für das Rad, zum Beispiel Zoom oder Tabs wechseln

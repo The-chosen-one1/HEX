@@ -45,12 +45,13 @@ namespace Cockpit
         public static bool Same(KeyRule r, string key, int mods) { return r.Mods == mods && Keys(r.Key).OrderBy(x => x).SequenceEqual(Keys(key).OrderBy(x => x)); }
         static int ModBit(string id) { return id == "LAlt" ? 1 : id == "LCtrl" || id == "RCtrl" ? 2 : id == "AltGr" ? 1 : id == "LShift" || id == "RShift" ? 4 : id == "Win" ? 8 : 0; }
         // Das rechte Alt meldet Windows als Ctrl + Alt. Fuer den Nutzer steht auf der Taste Alt, also zaehlt es als Alt.
-        public static void Set(KeyRule r, string combo) { r.Mods = 0; r.Key = ""; var l = Keys(combo); r.Right = l.Contains("AltGr"); foreach (var id in l) if (IsMod(id)) { if (!(r.Right && id == "LCtrl")) r.Mods |= ModBit(id); } else if (Keys(r.Key).Length < 3) r.Key = (r.Key + " " + id).Trim(); }
+        const int Most = 6;     // so viele normale Tasten gehen in eine Kombi
+        public static void Set(KeyRule r, string combo) { r.Mods = 0; r.Key = ""; var l = Keys(combo); r.Right = l.Contains("AltGr"); foreach (var id in l) if (IsMod(id)) { if (!(r.Right && id == "LCtrl")) r.Mods |= ModBit(id); } else if (Keys(r.Key).Length < Most) r.Key = (r.Key + " " + id).Trim(); }
         // Klick im Bild: Taste kommt dazu, nochmal klicken nimmt sie wieder weg
         public static void Toggle(KeyRule r, string id)
         {
             if (IsMod(id)) { int b = ModBit(id); if (b == 1) r.Right = id == "AltGr" && (r.Mods & 1) == 0; r.Mods = (r.Mods & b) == b ? r.Mods & ~b : r.Mods | b; return; }
-            var l = Keys(r.Key).ToList(); if (!l.Remove(id)) { if (l.Count == 3) l.RemoveAt(2); l.Add(id); } r.Key = string.Join(" ", l);
+            var l = Keys(r.Key).ToList(); if (!l.Remove(id)) { if (l.Count == Most) l.RemoveAt(Most - 1); l.Add(id); } r.Key = string.Join(" ", l);
         }
         public static int ModOfScan(string s) { return s == "38" ? 1 : s == "1D" || s == "E01D" ? 2 : s == "E038" ? 3 : s == "2A" || s == "36" ? 4 : s == "E05B" || s == "E05C" ? 8 : 0; }
 
@@ -77,7 +78,7 @@ namespace Cockpit
         // Kommt diese Taste in dem vor, was die Kombi selbst drueckt?
         public static bool Uses(KeyRule r, string id) { if (r.Kind != "makro" && r.Kind != "tasten") return false; string sc = Scan(id); return (r.Kind == "makro" ? Read(r.Value) : KeyPlayer.Press(r.Value)).Any(z => z.Scan == sc); }
         public static bool TypesOnAltGr(string id) { return OnAltGr.Contains(" " + id + " "); }
-        public static bool Types(string id) { return id.Length == 1 || id == "Space"; }
+        public static bool Types(string id) { return id.Length == 1 || id == "Space" || id.Length == 2 && id[0] == 'N'; }
         [DllImport("user32.dll")] static extern int MapVirtualKey(int code, int kind);
         public static string Scan(string id) { int k; return Layout.ById.TryGetValue(id, out k) ? Layout.Keys[k].Scan.Split(' ')[0] : ""; }
         public static int Vk(string id)
@@ -156,13 +157,14 @@ namespace Cockpit
         public static Action<Input[]> Out = i => SendInput(i.Length, i, 40);        // der Selbsttest haengt sich hier ein
         public static Func<int, bool> IsDown = vk => GetAsyncKeyState(vk) < 0;
 
-        static Input Code(string scan, bool down) { bool e = scan.Length == 4; return new Input { Type = 1, Scan = Convert.ToUInt16(e ? scan.Substring(2) : scan, 16), Flags = 8 | (e ? 1 : 0) | (down ? 0 : 2) }; }
-        static Input Virtual(int vk, bool down) { return new Input { Type = 1, Vk = (ushort)vk, Flags = (vk >= 0x5B && vk <= 0x5C || vk == 0xA3 || vk == 0xA5 ? 1 : 0) | (down ? 0 : 2) }; }
+        public const int Mark = 0x48455831;     // daran erkennt HEX seine eigenen Tastendruecke
+        static Input Code(string scan, bool down) { bool e = scan.Length == 4; return new Input { Type = 1, Extra = (IntPtr)Mark, Scan = Convert.ToUInt16(e ? scan.Substring(2) : scan, 16), Flags = 8 | (e ? 1 : 0) | (down ? 0 : 2) }; }
+        static Input Virtual(int vk, bool down) { return new Input { Type = 1, Extra = (IntPtr)Mark, Vk = (ushort)vk, Flags = (vk >= 0x5B && vk <= 0x5C || vk == 0xA3 || vk == 0xA5 ? 1 : 0) | (down ? 0 : 2) }; }
         public static void Key(string scan, bool down) { Out(new[] { Code(scan, down) }); }
         public static void Text(char c)
         {
             if (c == '\r') return; if (c == '\n') { Key("1C", true); Key("1C", false); return; }
-            Out(new[] { new Input { Type = 1, Scan = c, Flags = 4 }, new Input { Type = 1, Scan = c, Flags = 6 } });
+            Out(new[] { new Input { Type = 1, Extra = (IntPtr)Mark, Scan = c, Flags = 4 }, new Input { Type = 1, Extra = (IntPtr)Mark, Scan = c, Flags = 6 } });
         }
         public static void Button(int nr, bool down)
         {

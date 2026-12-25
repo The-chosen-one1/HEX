@@ -28,6 +28,7 @@ namespace Cockpit
         readonly DispatcherTimer timer = new DispatcherTimer(DispatcherPriority.Render);
         Action onTick; string bannerState = ""; int tick;
         public string Page = "Licht";
+        static readonly string[] Switchable = { "Malen", "Tasten", "Makros", "Rad", "Mikro & Ton", "Kombis", "Spiele", "Tastentest", "Wünsche" };
         public static readonly string[] Pages = { "Licht", "Profile", "Malen", "Anzeigen", "Tasten", "Makros", "Rad", "Mikro & Ton", "Kombis", "Spiele", "Tastentest", "Wünsche", "Einstellungen" };
         static readonly string[] Glyphs = { "\uE706", "\uE81E", "\uE790", "\uEA80", "\uE765", "\uE7C8", "\uE7AD", "\uE767", "\uE8FD", "\uE7FC", "\uE73E", "\uE734", "\uE713" };
         string brush = "#9000FF"; bool erase;
@@ -130,12 +131,12 @@ namespace Cockpit
             bool fresh = page != Page || host.Content == null; if (fresh) offsets.Clear();
             if (page != Page) { KeepDraft(); StopGrab(); draft = page == "Tasten" ? draft : null; undo = null; storeSaid = ""; bit = -1; if (later != null) later.Stop(); }
             Page = page; onTick = null; if (page == "Rad" && fresh || page == "Spiele" && fresh) app.ReadState(); bool keys = page == "Tasten" || page == "Makros"; FrameworkElement body = null; if (page == "Makros") body = MacroPage(); View.CanPaint = page == "Malen" || page == "Tasten" || page == "Makros" && macro != null; View.Hand = keys; View.Tested = page == "Tastentest" ? tested : keys ? MarkedKeys() : null;
-            nav.Children.Clear();
+            nav.Children.Clear(); micBtn.Visibility = app.IsOff("Mikro & Ton") ? Visibility.Collapsed : Visibility.Visible;
             for (int i = 0; i < Pages.Length; i++)
             {
-                string pp = Pages[i]; bool on = pp == page;
+                string pp = Pages[i]; if (app.IsOff(pp)) continue; bool on = pp == page;
                 var ic = U.Icon(Glyphs[i], 17, on ? "Akzent" : "Leise"); ic.Width = 30; var tx = U.Txt(pp, 15, on ? "Text" : "Leise", on); tx.VerticalAlignment = VerticalAlignment.Center; var row = new StackPanel { Orientation = Orientation.Horizontal }; row.Children.Add(ic); row.Children.Add(tx);
-                var b = U.Btn("", () => Go(pp)); b.Content = row; b.HorizontalContentAlignment = HorizontalAlignment.Left; b.Margin = new Thickness(0, i == 10 ? 16 : 0, 0, 2); b.Padding = new Thickness(13, 9, 12, 9);
+                var b = U.Btn("", () => Go(pp)); b.Content = row; b.HorizontalContentAlignment = HorizontalAlignment.Left; b.Margin = new Thickness(0, Array.IndexOf(Pages, Pages.Skip(10).First(z => !app.IsOff(z))) == i ? 16 : 0, 0, 2); b.Padding = new Thickness(13, 9, 12, 9);
                 System.Windows.Automation.AutomationProperties.SetName(b, pp); b.Background = on ? U.Res("Gewaehlt") : Brushes.Transparent; nav.Children.Add(b);
             }
             switch (page)
@@ -498,7 +499,13 @@ namespace Cockpit
             {
                 string id = Logos.Ids[i]; var b = U.Btn("", () => { app.SetLogo(id); LogoIcon(); Go("Einstellungen"); }); b.Content = new Mask { Width = 56, Height = 56, Logo = id }; b.Padding = new Thickness(9); b.BorderThickness = new Thickness(2); b.Background = cfg.Logo == id ? U.Res("Erhoben") : Brushes.Transparent; b.BorderBrush = cfg.Logo == id ? U.Brush("#A03BFF") : Brushes.Transparent; b.ToolTip = Logos.Names[i]; System.Windows.Automation.AutomationProperties.SetName(b, "Logo " + Logos.Names[i]); logos.Children.Add(b);
             }
-            return U.Stack(Header(""), logos,
+            var cats = new WrapPanel { Margin = new Thickness(0, 0, 0, 14) }; foreach (var n in Switchable)
+            {
+                string c = n; bool off = app.IsOff(c); var ic = U.Icon(Glyphs[Array.IndexOf(Pages, c)], 16, off ? "Leise" : "Text"); ic.Width = 26; var tx = U.Txt(c, 14, off ? "Leise" : "Text", !off); tx.VerticalAlignment = VerticalAlignment.Center; var l = new StackPanel { Orientation = Orientation.Horizontal }; l.Children.Add(ic); l.Children.Add(tx); var state = U.Hint(off ? "aus" : "an"); state.Margin = new Thickness(10, 0, 0, 0); state.VerticalAlignment = VerticalAlignment.Center; l.Children.Add(state);
+                var b = U.Btn("", () => { app.SetOff(c, !off); Go("Einstellungen"); }); b.Content = l; b.Margin = new Thickness(0, 0, 8, 8); b.Background = off ? Brushes.Transparent : U.Res("Gewaehlt"); b.BorderThickness = new Thickness(1); b.BorderBrush = U.Res("Linie"); b.ToolTip = off ? "Klick: anschalten" : "Klick: ausschalten"; System.Windows.Automation.AutomationProperties.SetName(b, "Kategorie " + c); cats.Children.Add(b);
+            }
+            var ct = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 10) }; ct.Children.Add(U.Txt("Kategorien", 15, "Text", true)); ct.Children.Add(M.Info("Klick eine aus, die du nicht brauchst: Sie verschwindet links und ihre Funktion ruht. Gespeichertes bleibt erhalten."));
+            return U.Stack(Header(""), logos, ct, cats,
                 U.Panel(
                 U.Row("Mit Windows starten", "Startet still im Hintergrund, unten rechts neben der Uhr.", U.Switch(App.Autostart, v => { App.Autostart = v; })),
                 U.Row("HEX steuert das Licht", "Aus: Die Tastatur zeigt ihr gespeichertes Licht.", U.Switch(cfg.LightOn, v => { cfg.LightOn = v; app.Save(); })),

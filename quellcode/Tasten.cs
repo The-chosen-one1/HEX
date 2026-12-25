@@ -12,8 +12,8 @@ namespace Cockpit
     public class KeyRule
     {
         public string Id { get; set; } public string Key { get; set; } public int Mods { get; set; } public string Kind { get; set; } public string Value { get; set; }
-        public int Repeat { get; set; } public bool Fast { get; set; } public int Gap { get; set; } public string Name { get; set; } public bool On { get; set; } public bool Game { get; set; }     // Game: geht auch in Spielen, sonst greift der Spielblocker
-        public KeyRule() { Id = Guid.NewGuid().ToString("N").Substring(0, 8); Key = ""; Kind = "aktion"; Value = ""; Name = ""; Repeat = 1; On = true; }
+        public int Repeat { get; set; } public bool Fast { get; set; } public int Gap { get; set; } public string Name { get; set; } public bool On { get; set; } public bool Game { get; set; } public bool Right { get; set; }     // Game: geht auch in Spielen, sonst greift der Spielblocker. Right: mit dem rechten Alt gewaehlt
+        public KeyRule() { Id = Guid.NewGuid().ToString("N").Substring(0, 8); Key = ""; Kind = "aktion"; Value = ""; Name = ""; Repeat = 1; On = true; Game = true; }
         public KeyRule Copy() { return (KeyRule)MemberwiseClone(); }
     }
     // Scan: Tastennummer, oder M1 bis M5 Maustaste, WU/WD Mausrad, P Pause, T + Zeichen als Hex = Text
@@ -43,12 +43,13 @@ namespace Cockpit
         // Key kann mehrere Tasten enthalten, zum Beispiel "M Q" fuer Alt + M + Q
         public static string[] Keys(string key) { return (key ?? "").Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries); }
         public static bool Same(KeyRule r, string key, int mods) { return r.Mods == mods && Keys(r.Key).OrderBy(x => x).SequenceEqual(Keys(key).OrderBy(x => x)); }
-        static int ModBit(string id) { return id == "LAlt" ? 1 : id == "LCtrl" || id == "RCtrl" ? 2 : id == "AltGr" ? 3 : id == "LShift" || id == "RShift" ? 4 : id == "Win" ? 8 : 0; }
-        public static void Set(KeyRule r, string combo) { r.Mods = 0; r.Key = ""; foreach (var id in Keys(combo)) if (IsMod(id)) r.Mods |= ModBit(id); else if (Keys(r.Key).Length < 3) r.Key = (r.Key + " " + id).Trim(); }
+        static int ModBit(string id) { return id == "LAlt" ? 1 : id == "LCtrl" || id == "RCtrl" ? 2 : id == "AltGr" ? 1 : id == "LShift" || id == "RShift" ? 4 : id == "Win" ? 8 : 0; }
+        // Das rechte Alt meldet Windows als Ctrl + Alt. Fuer den Nutzer steht auf der Taste Alt, also zaehlt es als Alt.
+        public static void Set(KeyRule r, string combo) { r.Mods = 0; r.Key = ""; var l = Keys(combo); r.Right = l.Contains("AltGr"); foreach (var id in l) if (IsMod(id)) { if (!(r.Right && id == "LCtrl")) r.Mods |= ModBit(id); } else if (Keys(r.Key).Length < 3) r.Key = (r.Key + " " + id).Trim(); }
         // Klick im Bild: Taste kommt dazu, nochmal klicken nimmt sie wieder weg
         public static void Toggle(KeyRule r, string id)
         {
-            if (IsMod(id)) { int b = ModBit(id); r.Mods = (r.Mods & b) == b ? r.Mods & ~b : r.Mods | b; return; }
+            if (IsMod(id)) { int b = ModBit(id); if (b == 1) r.Right = id == "AltGr" && (r.Mods & 1) == 0; r.Mods = (r.Mods & b) == b ? r.Mods & ~b : r.Mods | b; return; }
             var l = Keys(r.Key).ToList(); if (!l.Remove(id)) { if (l.Count == 3) l.RemoveAt(2); l.Add(id); } r.Key = string.Join(" ", l);
         }
         public static int ModOfScan(string s) { return s == "38" ? 1 : s == "1D" || s == "E01D" ? 2 : s == "E038" ? 3 : s == "2A" || s == "36" ? 4 : s == "E05B" || s == "E05C" ? 8 : 0; }
@@ -62,13 +63,21 @@ namespace Cockpit
             foreach (var k in l)
             {
                 if (k == "Fn" || k == "Logo") return "Fn und das Logo melden sich nicht beim PC. Nimm eine andere Taste.";
-                if (IsMod(k) || k == "NEnter" || k == "Num" || k == "Caps" || k == "Esc") return Name(k) + " lässt sich nicht belegen. Nimm eine andere Taste.";
+                if (IsMod(k) || k == "NEnter" || k == "Num" || k == "Caps") return Name(k) + " lässt sich nicht belegen. Nimm eine andere Taste.";
             }
-            if ((mods & ~4) == 0 && l.Any(k => !Solo.Contains(k) && !(k.Length == 2 && k[0] == 'N'))) return "Damit könntest du nicht mehr normal schreiben. Nimm Ctrl, Alt oder Win dazu.";
-            if ((mods & 3) == 3 && l.Length == 1 && OnAltGr.Contains(" " + key + " ")) return "Ctrl + Alt ist dasselbe wie Alt Gr. Damit würde dir ein Zeichen wie @ oder € fehlen.";
             if (mods == 1 && (l.Contains("Tab") || l.Contains("F4"))) return "Diese Kombi braucht Windows selbst."; return null;
         }
 
+        // Erlaubt, aber nicht schlau: nur eine Warnung
+        public static string Risk(KeyRule r)
+        {
+            if (Keys(r.Key).Length != 1) return null; string n = Name(r.Key); if ((r.Mods & ~4) == 0 && !Solo.Contains(r.Key) && !(r.Key.Length == 2 && r.Key[0] == 'N')) return "Nur eine Taste ist ziemlich dumm: " + Trigger(r) + " fehlt dir dann beim normalen Schreiben.";
+            if ((r.Right || (r.Mods & 3) == 3) && TypesOnAltGr(r.Key)) return "Das Zeichen, das du sonst mit dem rechten Alt + " + n + " schreibst, fehlt dir dann."; return null;
+        }
+        // Kommt diese Taste in dem vor, was die Kombi selbst drueckt?
+        public static bool Uses(KeyRule r, string id) { if (r.Kind != "makro" && r.Kind != "tasten") return false; string sc = Scan(id); return (r.Kind == "makro" ? Read(r.Value) : KeyPlayer.Press(r.Value)).Any(z => z.Scan == sc); }
+        public static bool TypesOnAltGr(string id) { return OnAltGr.Contains(" " + id + " "); }
+        public static bool Types(string id) { return id.Length == 1 || id == "Space"; }
         [DllImport("user32.dll")] static extern int MapVirtualKey(int code, int kind);
         public static string Scan(string id) { int k; return Layout.ById.TryGetValue(id, out k) ? Layout.Keys[k].Scan.Split(' ')[0] : ""; }
         public static int Vk(string id)
@@ -184,22 +193,22 @@ namespace Cockpit
         public string Playing { get { return now; } }
         public bool Recent { get { return now != null || unchecked(Environment.TickCount - ended) < 80; } }
         public Func<IntPtr> Front = Native.GetForegroundWindow;
-        public void Stop() { run++; } public Func<KeyRule, bool> Held = x => false, Touched = x => false;
+        public void Stop() { run++; } public Func<KeyRule, bool> Held = x => false, Touched = x => false; public int Erase; public Action Done; [DllImport("winmm.dll")] static extern int timeBeginPeriod(int ms); [DllImport("winmm.dll")] static extern int timeEndPeriod(int ms);     // Erase: so viele Zeichen sind beim Druecken der Kombi schon im Text gelandet
         public void Play(KeyRule r)
         {
             lock (gate)
             {
                 if (now != null) { if (now == r.Id && r.Kind != "tasten") Stop(); return; }     // nochmal druecken haelt ein laufendes Makro an
-                now = r.Id; int me = ++run; new Thread(() => { try { Work(r, me); } catch (Exception ex) { Log.Write("Makro: " + ex.Message); } finally { ended = Environment.TickCount; now = null; } }, 256 * 1024) { IsBackground = true, Name = "Makro" }.Start();
+                now = r.Id; int me = ++run, wipe = Erase; Erase = 0; new Thread(() => { timeBeginPeriod(1); try { Work(r, me, wipe); } catch (Exception ex) { Log.Write("Makro: " + ex.Message); } finally { timeEndPeriod(1); ended = Environment.TickCount; now = null; var d = Done; if (d != null) d(); } }, 256 * 1024) { IsBackground = true, Name = "Makro" }.Start();
             }
         }
-        bool Wait(int ms, int me) { while (ms > 0 && run == me) { int s = Math.Min(20, ms); Thread.Sleep(s); ms -= s; } return run == me; }
-        void Work(KeyRule r, int me)
+        bool Wait(int ms, int me) { var w = System.Diagnostics.Stopwatch.StartNew(); while (run == me) { int left = ms - (int)w.ElapsedMilliseconds; if (left <= 0) break; Thread.Sleep(Math.Min(20, left)); } return run == me; }
+        void Work(KeyRule r, int me, int wipe)
         {
             // Erst warten, bis die Kombi losgelassen ist. Sonst mischen sich die gehaltenen Tasten in den Text.
-            if (r.Mods != 0 && r.Key != "" && !(r.Kind == "makro" && r.Repeat < 0)) { int t0 = Environment.TickCount; while ((Touched(r) || Send.ModsDown) && unchecked(Environment.TickCount - t0) < 1500) { if (run != me) return; Thread.Sleep(5); } }
+            if (r.Key != "" && (r.Mods != 0 || KeyTools.Keys(r.Key).Length > 1 || KeyTools.Uses(r, r.Key)) && !(r.Kind == "makro" && r.Repeat < 0)) { int t0 = Environment.TickCount; while ((Touched(r) || Send.ModsDown) && unchecked(Environment.TickCount - t0) < 1500) { if (run != me) return; Thread.Sleep(5); } }
             Send.FreeMods();
-            if (r.Kind == "text") { foreach (char c in r.Value ?? "") { if (run != me) return; Send.Text(c); Thread.Sleep(4); } return; }
+            if (r.Kind == "text") { for (int i = 0; i < wipe; i++) { Send.Key("0E", true); Send.Key("0E", false); Thread.Sleep(4); } foreach (char c in r.Value ?? "") { if (run != me) return; Send.Text(c); Thread.Sleep(4); } return; }
             var steps = r.Kind == "makro" ? KeyTools.Read(r.Value) : Press(r.Value); if (steps.Count == 0) return;
             IntPtr front = Front(); int rounds = r.Kind == "makro" ? Math.Max(0, r.Repeat) : 1; bool hold = r.Kind == "makro" && r.Repeat < 0; var down = new List<string>();
             try
@@ -231,7 +240,7 @@ namespace Cockpit
     public class KeyRecorder
     {
         public readonly List<Step> Steps = new List<Step>(); readonly HashSet<string> held = new HashSet<string>(); int last = -1;
-        public Func<int> Clock = () => Environment.TickCount;
+        public Func<int> Clock = () => (int)(System.Diagnostics.Stopwatch.GetTimestamp() * 1000 / System.Diagnostics.Stopwatch.Frequency % 1000000000);     // auf die Millisekunde genau
         public bool Quiet { get { return held.Count == 0; } }
         public void Take(string scan, bool down)
         {

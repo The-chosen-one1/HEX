@@ -29,7 +29,7 @@ namespace Cockpit
         {
             if (grab != "" || picked) return; picked = true; string id = Layout.Keys[k].Id; undo = null;
             if (Page == "Makros") { if (macro != null) { KeyTools.Toggle(macro, id); app.Save(); app.ApplyRules(); } return; }
-            if (draft != null) { KeyTools.Toggle(draft, id); return; } var old = cfg.Rules.FirstOrDefault(r => KeyTools.Keys(r.Key).Contains(id));
+            if (draft != null) { KeyTools.Toggle(draft, id); return; } var old = cfg.Rules.FirstOrDefault(r => KeyTools.Keys(r.Key).Contains(id) && !app.IsOff(r.Kind == "makro" ? "Makros" : "Tasten"));
             if (old == null) { draft = new KeyRule(); KeyTools.Toggle(draft, id); } else if (old.Kind == "makro") { macro = old; bit = -1; toPage = "Makros"; } else draft = old.Copy();
         }
         public void PickDone() { string p = toPage ?? Page; toPage = null; picked = false; Go(p); }
@@ -46,18 +46,18 @@ namespace Cockpit
         }
         HashSet<int> MarkedKeys()
         {
-            var one = Page == "Makros" ? macro : draft; var ids = one != null ? KeyTools.Keys(one.Key).Concat(KeyTools.ModNames.Where(m => (one.Mods & int.Parse(m[0])) != 0).Select(m => m[2])) : Page == "Makros" ? new string[0] : cfg.Rules.Where(r => r.On).SelectMany(r => KeyTools.Keys(r.Key));
+            var one = Page == "Makros" ? macro : draft; var ids = one != null ? KeyTools.Keys(one.Key).Concat(KeyTools.ModNames.Where(m => (one.Mods & int.Parse(m[0])) != 0).Select(m => m[2] == "LAlt" && one.Right ? "AltGr" : m[2])) : Page == "Makros" ? new string[0] : cfg.Rules.Where(r => r.On).SelectMany(r => KeyTools.Keys(r.Key));
             return new HashSet<int>(ids.Where(Layout.ById.ContainsKey).Select(x => Layout.ById[x]));
         }
         // Zeile fuer die Kombi: zeigen, druecken oder oben anklicken
         Border ComboRow(string title, KeyRule r, Action changed)
         {
             bool now = grab == "start"; var show = r.Key == "" && r.Mods == 0 ? (FrameworkElement)U.Txt(now ? "" : "Noch keine", 14, "Leise", false) : U.Caps(KeyTools.Trigger(r));
-            return U.Row(title, "!" + (now ? "Drück sie jetzt zusammen und lass los, zum Beispiel Alt + M + Q. Esc bricht ab." : "Drücken oder oben im Bild anklicken."), show, U.Btn(now ? "Ich höre zu …" : r.Key == "" ? "Kombi drücken" : "Andere Kombi", () => { if (now) { StopGrab(); Go(Page); } else GrabCombo("start", c => { if (c == "Esc") return; KeyTools.Set(r, c); changed(); }); }, now || r.Key == ""));
+            return U.Row(title, "!" + (now ? "Drück sie jetzt und lass los: eine Taste oder mehrere zusammen. Esc bricht ab." : "Damit löst du es aus. Drücken oder oben im Bild anklicken."), show, U.Btn(now ? "Ich höre zu …" : r.Key == "" ? "Kombi drücken" : "Andere Kombi", () => { if (now) { StopGrab(); Go(Page); } else GrabCombo("start", c => { if (c == "Esc") return; KeyTools.Set(r, c); changed(); }); }, now || r.Key == ""));
         }
         Border BlockRow(KeyRule r, Action changed)
         {
-            return U.Row("Spielblocker", "An: In Spielen passiert bei dieser Kombi nichts. Als Spiel zählt alles, was du unter „Spiele“ eingetragen hast oder was im Vollbild läuft. Achtung: Manche Spiele sperren für Makros.", U.Switch(!r.Game, v => { r.Game = !v; changed(); }));
+            return U.Row("Spielblocker", "Aus: Die Kombi geht überall. An: In Spielen passiert nichts. Als Spiel zählt alles, was du unter „Spiele“ eingetragen hast oder was im Vollbild läuft. Achtung: Manche Spiele sperren für Makros.", U.Switch(!r.Game, v => { r.Game = !v; changed(); }));
         }
         void UndoLine(StackPanel s)
         {
@@ -79,7 +79,7 @@ namespace Cockpit
         {
             if (draft != null) return EditPage();
             var s = U.Stack(Header("Leg auf eine Kombi, was du willst: Text schreiben, Programm öffnen, Musik steuern oder ein Makro.", U.Btn("Neue Kombi", () => { draft = new KeyRule(); Go("Tasten"); }, true))); UndoLine(s); var rows = new List<UIElement>();
-            foreach (var x in cfg.Rules.Where(r => r.Key != ""))
+            foreach (var x in cfg.Rules.Where(r => r.Key != "" && !(r.Kind == "makro" && app.IsOff("Makros"))))
             {
                 var r = x; string bad = app.Refused.Contains(r.Id) ? "!Ein anderes Programm benutzt diese Kombi schon." : ""; var cap = U.Caps(KeyTools.Trigger(r)); cap.VerticalAlignment = VerticalAlignment.Center; cap.MinWidth = 200;
                 rows.Add(U.KeyRow(cap, KeyTools.Describe(r), bad, BlockIcon(r), M.Ghost(M.Edit, "Ändern", () => EditRule(r.Kind == "makro" ? r : r.Copy())), M.Ghost(M.Trash, "Löschen", () => Change(cfg.Rules.Where(z => z != r).ToList(), KeyTools.Trigger(r) + " ist wieder normal.")), U.Switch(r.On, v => { r.On = v; RulesChanged(); })));
@@ -108,7 +108,7 @@ namespace Cockpit
             string bad = KeyTools.Problem(d.Key, d.Mods); var clash = Clash(d); string title = own ? d.Kind == "text" ? "Text schreiben" : d.Kind == "start" ? "Etwas öffnen" : "Tasten drücken" : KeyTools.Empty(d) ? "Auswählen" : KeyTools.ActionName(d.Value);
             var rows = new List<UIElement> { ComboRow("Deine Kombi", d, () => { }), U.Row("Was soll sie machen?", "", M.Drop(title, 290, () => ActionList(d), ActIcon(d), null, !own && KeyTools.Empty(d) && bad == null, true)) };
             if (own) rows.Add(U.Row(d.Kind == "text" ? "Welcher Text?" : d.Kind == "start" ? "Was öffnen?" : "Welche Tasten?", d.Kind == "text" ? "Schreib hier keine Passwörter rein. Der Text liegt lesbar in den Einstellungen." : d.Kind == "start" ? "Programm, Ordner oder Webseite, zum Beispiel https://www.twitch.tv" : "", KindBox(d))); rows.Add(BlockRow(d, () => { })); s.Children.Add(U.Panel(rows.ToArray()));
-            if (bad != null && (d.Key != "" || d.Mods != 0)) s.Children.Add(Warn(bad)); else if (clash != null) s.Children.Add(Warn("Beim Speichern ersetzt: " + KeyTools.Describe(clash)));
+            if (bad != null && (d.Key != "" || d.Mods != 0)) s.Children.Add(Warn(bad)); else { if (KeyTools.Risk(d) != null) s.Children.Add(Warn(KeyTools.Risk(d))); if (clash != null) s.Children.Add(Warn("Beim Speichern ersetzt: " + KeyTools.Describe(clash))); }
             var note = U.Hint(""); note.Margin = new Thickness(4, 9, 0, 0); var save = U.Btn("Speichern", SaveDraft, true); var tryIt = TryButton(d, note); var row = U.Wrap(save, tryIt); if (old != null) row.Children.Add(M.Icon(M.Trash, "Löschen", () => { StopGrab(); draft = null; Change(cfg.Rules.Where(z => z != old).ToList(), KeyTools.Trigger(old) + " ist wieder normal."); })); row.Children.Add(note); s.Children.Add(row); string was = null;
             onTick = () => { bool ok = Ready(d) && grab == ""; save.IsEnabled = ok; tryIt.IsEnabled = !KeyTools.Empty(d) && grab == ""; string t = grab != "" || ok ? "" : KeyTools.Problem(d.Key, d.Mods) != null ? "Es fehlt noch: eine passende Kombi" : "Es fehlt noch: was sie machen soll"; if (t != was) { was = t; note.Text = t; } }; onTick(); return s;
         }
@@ -144,7 +144,7 @@ namespace Cockpit
             if (macro == null) { s.Children.Add(Lead("Noch kein Makro. Leg oben rechts eins an.")); return s; }
             var list = new StackPanel { Margin = new Thickness(0, 0, 22, 0) }; foreach (var x in all)
             {
-                var r = x; bool on = r == macro; var name = U.Txt(MacroName(r), 14, "Text", on); if (on) macroLabel = name; name.TextWrapping = TextWrapping.NoWrap; name.TextTrimming = TextTrimming.CharacterEllipsis; var b = U.Btn("", () => { macro = r; bit = -1; Go("Makros"); }); b.Content = U.Stack(name, U.Hint((r.Key == "" ? "Noch keine Kombi" : KeyTools.Trigger(r)) + (r.On ? "" : ", aus")));
+                var r = x; bool on = r == macro; var name = U.Txt(MacroName(r), 14, "Text", on); if (on) macroLabel = name; name.TextWrapping = TextWrapping.NoWrap; name.TextTrimming = TextTrimming.CharacterEllipsis; var b = U.Btn("", () => { macro = r; bit = -1; Go("Makros"); }); b.Content = U.Stack(name, U.Hint((r.Key == "" ? "Noch keine Taste" : KeyTools.Trigger(r)) + (r.On ? "" : ", aus")));
                 b.Background = on ? U.Res("Gewaehlt") : Brushes.Transparent; b.HorizontalContentAlignment = HorizontalAlignment.Stretch; b.Margin = new Thickness(0, 0, 0, 2); System.Windows.Automation.AutomationProperties.SetName(b, MacroName(r)); list.Children.Add(b);
             }
             var g = new Grid(); g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(222) }); g.ColumnDefinitions.Add(new ColumnDefinition()); g.Children.Add(list); var edit = new Border { BorderBrush = U.Res("Linie"), BorderThickness = new Thickness(1, 0, 0, 0), Padding = new Thickness(22, 0, 0, 0), Child = MacroEdit(macro) }; Grid.SetColumn(edit, 1); g.Children.Add(edit); s.Children.Add(g); return s;
@@ -163,31 +163,35 @@ namespace Cockpit
             var on = U.Switch(d.On, v => { d.On = v; keep(); }); on.Margin = new Thickness(6, 0, 0, 8); on.ToolTip = "An oder aus";
             var st = U.Stack(U.Wrap(name, tryIt, M.Icon(M.Copy, "Kopieren", () => { var c = NewMacro(d.Value, MacroName(d) + " 2"); c.Repeat = d.Repeat; c.Fast = d.Fast; c.Gap = d.Gap; c.Game = d.Game; keep(); }), M.Icon(M.Trash, "Makro löschen", () => { StopGrab(); macro = null; Change(cfg.Rules.Where(z => z != d).ToList(), "„" + MacroName(d) + "“ ist gelöscht."); }), on, note));
 
-            // 1. Womit startet es?
-            st.Children.Add(StepHead(1, "Womit startet es?", d.Key != "" && KeyTools.Problem(d.Key, d.Mods) == null)); var row = ComboRow("Kombi", d, () => { app.Save(); app.ApplyRules(); }); row.BorderThickness = new Thickness(0); row.Padding = new Thickness(0, 4, 0, 6); st.Children.Add(row);
-            var clash = Clash(d); string bad = d.Key == "" && d.Mods == 0 ? null : KeyTools.Problem(d.Key, d.Mods) ?? (clash == null && app.Refused.Contains(d.Id) ? "Ein anderes Programm benutzt diese Kombi schon. Nimm eine andere." : null); if (bad != null) st.Children.Add(Warn(bad));
-            else if (clash != null) st.Children.Add(U.Wrap(Warn("Da liegt schon: " + KeyTools.Describe(clash)), Under(U.Btn("Ersetzen", () => { Claim(d, d.Key, d.Mods); Go("Makros"); }))));
-
-            // 2. Was macht es?
-            st.Children.Add(StepHead(2, "Was macht es?", bits.Count > 0)); Action put = () => { d.Value = KeyTools.Join(bits); keep(); };
+            // 1. Was soll es machen?
+            st.Children.Add(StepHead(1, rec ? "Aufnahme läuft" : "Was soll es machen?", bits.Count > 0 && !rec)); Action put = () => { d.Value = KeyTools.Join(bits); keep(); };
             Action<Bit> add = b => { int at = bit < 0 ? bits.Count : bit + 1; bits.Insert(at, b); bit = at; put(); };     // hinter den offenen Schritt, sonst ans Ende
             Action key = () => GrabCombo("bit", c => { int at = bit < 0 ? bits.Count : bit + 1; var l = KeyTools.Bits(KeyTools.Write(KeyPlayer.Press(c))); if (l.Count > 0 && at > 0) l[0].Wait = 50; bits.InsertRange(at, l); bit = -1; d.Value = KeyTools.Join(bits); app.Save(); app.ApplyRules(); });
             Action<bool> record = more => { if (!more) { if (bits.Count > 0) { undo = cfg.Rules.Select(z => z.Copy()).ToList(); said = "Neu aufgenommen."; } } recorder = new KeyRecorder(); recordMore = more; Grab("makro", recorder.Take); };
             if (rec)
             {
-                var r2 = recorder; var stop = U.Btn("Fertig", () => { string fresh = r2.Finish(); if (fresh != "") d.Value = ((recordMore ? d.Value : "") + " " + fresh).Trim(); bit = -1; StopGrab(); keep(); }, true); stop.Background = U.Res("Rot"); stop.Foreground = Brushes.White;
-                var live = U.Txt("", 15, "Text", false); live.VerticalAlignment = VerticalAlignment.Center; live.Margin = new Thickness(8, 0, 0, 8); live.MaxWidth = 460; st.Children.Add(U.Wrap(stop, live));
-                onTick = () => { var keys = r2.Steps.Where(z => z.Down).Select(z => KeyTools.KeyOf(z.Scan)).ToList(); string t = keys.Count == 0 ? "Drück jetzt deine Tasten, wie das Makro sie drücken soll." : (keys.Count > 30 ? "…  " : "") + string.Join("   ", keys.Skip(Math.Max(0, keys.Count - 30))); if (live.Text != t) live.Text = t; }; onTick(); return st;
+                var r2 = recorder; var stop = U.Btn("Stopp", () => { string fresh = r2.Finish(); if (fresh != "") d.Value = ((recordMore ? d.Value : "") + " " + fresh).Trim(); bit = -1; StopGrab(); keep(); }, true); stop.Background = U.Res("Rot"); stop.Foreground = Brushes.White;
+                var live = U.Txt("", 15, "Text", false); live.VerticalAlignment = VerticalAlignment.Center; live.Margin = new Thickness(8, 0, 0, 8); live.MaxWidth = 640; live.TextWrapping = TextWrapping.Wrap; live.Margin = new Thickness(0, 10, 0, 8); live.HorizontalAlignment = HorizontalAlignment.Left; st.Children.Add(U.Wrap(stop, Under(U.Hint("Läuft weiter, bis du auf Stopp klickst. Pausen zwischen den Tasten werden mit aufgenommen.")))); st.Children.Add(live);
+                onTick = () => { var parts = new List<string>(); int gap = 0; foreach (var z in r2.Steps.ToList()) { gap += z.Wait; if (!z.Down) continue; if (parts.Count > 0) parts.Add(gap + " ms"); parts.Add(KeyTools.KeyOf(z.Scan)); gap = 0; } string t = parts.Count == 0 ? "Drück jetzt nacheinander deine Tasten." : (parts.Count > 41 ? "…   " : "") + string.Join("   ", parts.Skip(Math.Max(0, parts.Count - 41 + (parts.Count + 1) % 2))); if (live.Text != t) live.Text = t; }; onTick(); return st;
             }
             if (grab == "bit") { st.Children.Add(U.Wrap(U.Btn("Drück jetzt eine Taste …", () => { StopGrab(); Go("Makros"); }, true))); return st; }
             var recBtn = U.Btn("", () => record(false), bits.Count == 0); var rl = new StackPanel { Orientation = Orientation.Horizontal }; rl.Children.Add(new System.Windows.Shapes.Ellipse { Width = 11, Height = 11, Fill = U.Brush("#E5394A"), Margin = new Thickness(0, 1, 10, 0) }); rl.Children.Add(U.Txt(bits.Count == 0 ? "Aufnehmen" : "Neu aufnehmen", 14, bits.Count == 0 ? "Grund" : "Text", bits.Count == 0)); recBtn.Content = rl; recBtn.Height = 36; System.Windows.Automation.AutomationProperties.SetName(recBtn, "Aufnehmen");
             Func<IEnumerable<Opt>> kinds = () => { var l = new List<Opt> { new Opt("Taste", false, key, "\uE765"), new Opt("Mausklick", false, () => add(new Bit { Scan = "M1", Wait = 50, Hold = 30 }), "\uE962"), new Opt("Text", false, () => add(new Bit { Scan = KeyTools.TextStep("Hallo"), Kind = 3, Wait = 50 }), "\uE8D2"), new Opt("Pause", false, () => add(new Bit { Scan = "P", Kind = 3, Wait = 500 }), "\uE916") }; if (bits.Count > 0) l.Add(new Opt("Weiter aufnehmen", false, () => record(true), "\uE7C8")); else l.AddRange(Samples.Select(q => new Opt(q[0], false, () => { d.Value = q[1]; keep(); }, ActIcons["makro"], "Vorlagen"))); return l; };
-            st.Children.Add(U.Wrap(recBtn, M.Drop(bits.Count == 0 ? "Selbst bauen" : "Schritt dazu", 160, kinds, M.Plus))); if (bits.Count == 0) return st;
+            st.Children.Add(U.Wrap(recBtn, M.Drop(bits.Count == 0 ? "Selbst bauen" : "Schritt dazu", 160, kinds, M.Plus)));
+            if (bits.Count > 0)
+            {
             var steps = new StackPanel { Margin = new Thickness(0, 2, 0, 0), MaxWidth = 640, HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 520 }; for (int i = 0; i < bits.Count && i < 100; i++) { steps.Children.Add(StepLine(bits, i, d, put)); if (i == bit) steps.Children.Add(BitBox(bits, put)); }
             if (bits.Count > 100) steps.Children.Add(U.Hint("und " + (bits.Count - 100) + " weitere")); st.Children.Add(steps);
+            }
+
+            // 2. Womit startest du es?
+            st.Children.Add(StepHead(2, "Womit startest du es?", d.Key != "" && KeyTools.Problem(d.Key, d.Mods) == null)); var row = ComboRow("Taste oder Kombi", d, () => { app.Save(); app.ApplyRules(); }); row.BorderThickness = new Thickness(0); row.Padding = new Thickness(0, 4, 0, 6); st.Children.Add(row);
+            var clash = Clash(d); string bad = d.Key == "" && d.Mods == 0 ? null : KeyTools.Problem(d.Key, d.Mods) ?? (clash == null && app.Refused.Contains(d.Id) ? "Ein anderes Programm benutzt diese Kombi schon. Nimm eine andere." : null); if (bad != null) st.Children.Add(Warn(bad));
+            else if (KeyTools.Risk(d) != null) st.Children.Add(Warn(KeyTools.Risk(d)));
+            if (bad == null && clash != null) st.Children.Add(U.Wrap(Warn("Da liegt schon: " + KeyTools.Describe(clash)), Under(U.Btn("Ersetzen", () => { Claim(d, d.Key, d.Mods); Go("Makros"); }))));
 
             // 3. Wie laeuft es?
-            st.Children.Add(StepHead(3, "Wie läuft es?", true));
+            st.Children.Add(StepHead(3, "Wie läuft es ab?", true));
             var tempo = new List<UIElement> { M.Choose(200, d.Fast ? "f" : d.Gap > 0 ? "g" : "", new[] { new[] { "", "Wie aufgenommen" }, new[] { "f", "So schnell es geht" }, new[] { "g", "Immer gleich" } }, v => { d.Fast = v == "f"; d.Gap = v == "g" ? 50 : 0; keep(); }) }; if (d.Gap > 0) tempo.Insert(0, Number(d.Gap, 5, 10000, v => { d.Gap = v; keep(); }));
             st.Children.Add(U.Panel(U.Row("Wie oft", d.Repeat < 1 ? "Esc hält jedes Makro sofort an." : "", M.Choose(200, d.Repeat.ToString(), new[] { new[] { "1", "Einmal" }, new[] { "3", "3 mal" }, new[] { "10", "10 mal" }, new[] { "-1", "Solange ich halte" }, new[] { "0", "Bis ich nochmal drücke" } }, v => { d.Repeat = int.Parse(v); keep(); })),
                 U.Row("Tempo", "Eine Runde dauert etwa " + (KeyTools.Length(d) / 1000.0).ToString("0.0") + " Sekunden.", tempo.ToArray()), BlockRow(d, keep))); return st;

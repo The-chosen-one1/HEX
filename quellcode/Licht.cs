@@ -76,6 +76,7 @@ namespace Cockpit
         public int IdleMinutes { get; set; }
         public bool StartHidden { get; set; }
         public bool Hotkeys { get; set; }
+        public List<string> Off { get; set; }     // ausgeschaltete Kategorien
         public bool IgnoreSignal { get; set; }
         public bool TrayHintShown { get; set; }
 
@@ -84,7 +85,7 @@ namespace Cockpit
             Profiles = new List<Profile>(); LightOn = true;
             CapsOn = true; CapsColor = "#FFFFFF"; NumColor = "#00E5FF"; WinLockOn = true; WinLockColor = "#FF2020";
             MicOn = true; MicColor = "#FFFFFF"; MicStyle = "F5"; SoundOn = true; SoundColor = "#FF2020";
-            TapReset(); VolumeBar = true; VolumeColor = "#FFFFFF"; Overlay = true; MicKeyOn = true; Light = 100; FnArrows = true; WheelLight = true; WheelMode = -1; Sets = new List<LightSet>(); SetId = ""; Logo = "maske"; MusicSource = "auto"; Rules = new List<KeyRule>(); KeysPause = true; WheelFn = "scroll"; WheelA = ""; WheelB = ""; Tap = -1; TapOn = true; TapColor = "#FFFFFF"; TapFlash = true; TapBack = -1; StoreFx = "Fest"; StoreColor = "#9000FF"; Stored = ""; WheelGame = true; FwOn = true; FwOwn = FwNew = FwSeen = FwDay = "";
+            TapReset(); VolumeBar = true; VolumeColor = "#FFFFFF"; Overlay = true; MicKeyOn = true; Light = 100; FnArrows = true; WheelLight = true; WheelMode = -1; Sets = new List<LightSet>(); SetId = ""; Logo = "maske"; MusicSource = "auto"; Rules = new List<KeyRule>(); Off = new List<string>(); KeysPause = true; WheelFn = "scroll"; WheelA = ""; WheelB = ""; Tap = -1; TapOn = true; TapColor = "#FFFFFF"; TapFlash = true; TapBack = -1; StoreFx = "Fest"; StoreColor = "#9000FF"; Stored = ""; WheelGame = true; FwOn = true; FwOwn = FwNew = FwSeen = FwDay = "";
             MicIds = new List<string>(); MicCombo = new List<string>(); Games = new List<GameRule>(); Own = new List<OwnCombo>();
         }
 
@@ -159,7 +160,7 @@ namespace Cockpit
             if (c.Stand < 6) { foreach (var p in c.Profiles) if (p.Id == "musik2" && p.MusicStyle == "Show") p.MusicStyle = "Live"; c.Stand = 6; }
             if (c.Sets == null) c.Sets = new List<LightSet>(); foreach (var s in c.Sets) if (s.Items == null) s.Items = new List<string>();
             if (c.Stand < 7) { bool known = c.Profiles.Any(p => p.Id == "langsam"); c.Sets.Add(new LightSet { Id = "main", Name = "Main", Items = new List<string> { "musik", "signal", "langsam" }.Where(i => c.Profiles.Any(p => p.Id == i)).ToList() }); if (old && known) c.SetId = "main"; c.Stand = 7; }
-            if (c.Rules == null) c.Rules = new List<KeyRule>(); c.Rules.RemoveAll(x => x == null || KeyTools.Keys(x.Key).Any(k => !Layout.ById.ContainsKey(k)) || KeyTools.Keys(x.Key).Length == 0 && x.Kind != "makro"); if (!c.KeysPause) { foreach (var x in c.Rules) x.Game = true; c.KeysPause = true; } foreach (var x in c.Rules) if (x.Key == null) x.Key = "";
+            if (c.Rules == null) c.Rules = new List<KeyRule>(); c.Rules.RemoveAll(x => x == null || KeyTools.Keys(x.Key).Any(k => !Layout.ById.ContainsKey(k)) || KeyTools.Keys(x.Key).Length == 0 && x.Kind != "makro"); if (c.Stand < 8) { foreach (var x in c.Rules) { x.Game = true; if (KeyTools.Keys(x.Key).Length > 1 && (x.Mods & 3) == 3) { x.Mods &= ~2; x.Right = true; } } c.Stand = 8; } if (c.Off == null) c.Off = new List<string>(); foreach (var x in c.Rules) if (x.Key == null) x.Key = "";
             if (c.MicCombo == null || c.MicCombo.Count == 0) c.MicCombo = new List<string> { "E05B", "38", "32" };   // Win + Alt + M
             foreach (var p in c.Profiles) { if (p.Paint == null) p.Paint = new Dictionary<string, string>(); if (p.Colors == null || p.Colors.Count == 0) p.Colors = new List<string> { "#9000FF" }; }
             return c;

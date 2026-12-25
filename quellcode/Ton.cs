@@ -1,4 +1,4 @@
-// Mikrofon und Lautstaerke ueber Windows Core Audio. Laeuft in einem eigenen Thread.
+﻿// Mikrofon und Lautstaerke ueber Windows Core Audio. Laeuft in einem eigenen Thread.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -29,7 +29,7 @@ namespace Cockpit
         IAudioEndpointVolume outVol; string outId;
         static Guid ctx = Guid.Empty;
 
-        public void Start() { var t = new Thread(Loop) { IsBackground = true, Name = "Ton" }; t.SetApartmentState(ApartmentState.MTA); t.Start(); }
+        public void Start() { stop = false; var t = new Thread(Loop) { IsBackground = true, Name = "Ton" }; t.SetApartmentState(ApartmentState.MTA); t.Start(); }
         public void Stop() { stop = true; wake.Set(); }
         void Post(Action a) { lock (jobs) jobs.Enqueue(a); wake.Set(); }
 

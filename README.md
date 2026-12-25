@@ -16,10 +16,11 @@ Eine kleine Windows-App für die ASUS ROG Strix Scope II 96 (deutsches Layout, p
 - Profile zum Durchschalten, Fn + Pfeile und Rad für Helligkeit
 - Eigene Tastenkombis, auch mit mehreren Tasten wie Alt + M + Q: Aktionen, andere Tasten, Text oder Programme öffnen
 - Spielblocker: für jede Kombi und jedes Makro einzeln festlegen, ob es in Spielen geht
+- Kategorien, die man nicht braucht, lassen sich ausschalten
 - Eigene Funktion für das Rad, zum Beispiel Zoom oder Tabs wechseln
 - Speed Tap per Klick, Fn + Caps oder automatisch pro Spiel
 - Spotify-Modus fürs Rad: Lautstärke in der Spotify-App, einmal, zweimal, dreimal drücken und halten frei belegbar
-- Makros in drei Schritten: Kombi drücken, aufnehmen, jeden Schritt ändern. Dazu Vorlagen, Wiederholung und Tempo
+- Makros in drei Schritten: aufnehmen, Taste wählen, Ablauf einstellen. Jeder Schritt lässt sich ändern. Dazu Vorlagen, Wiederholung und Tempo
 - Ein Licht fest in der Tastatur speichern
 - Sagt Bescheid, wenn es neue Firmware gibt (fragt einmal pro Woche bei ASUS nach, abschaltbar)
 - Acht Logos zur Auswahl

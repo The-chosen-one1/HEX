@@ -88,6 +88,28 @@ namespace Cockpit
             return r;
         }
 
+        // Stellt nur dieses eine Programm lauter oder leiser. Rueckgabe: neuer Wert 0 bis 1, -1 = hat gerade kein Tonfeld
+        public static float Volume(string app, float add)
+        {
+            float now = -1; Guid none = Guid.Empty; var used = new List<object>(); var en = (IEnum)AudioWatcher.NewEnumerator(); used.Add(en); IColl col; en.EnumAudioEndpoints(0, 1, out col); int n; col.GetCount(out n); used.Add(col); var ids = new HashSet<int>(); foreach (var p in Process.GetProcessesByName(app)) using (p) ids.Add(p.Id);
+            for (int i = 0; i < n && ids.Count > 0; i++)
+            {
+                try
+                {
+                    IDev d; col.Item(i, out d); used.Add(d); Guid g = typeof(ISessMgr).GUID; object o; d.Activate(ref g, 23, IntPtr.Zero, out o); used.Add(o); ISessEnum se; ((ISessMgr)o).GetSessionEnumerator(out se); used.Add(se); int c; se.GetCount(out c);
+                    for (int k = 0; k < c; k++)
+                    {
+                        object so; se.GetSession(k, out so); used.Add(so); int pid; ((ISess)so).GetProcessId(out pid); if (!ids.Contains(pid)) continue; var v = (ISimple)so; float was; v.GetMasterVolume(out was); if (now < 0) now = Math.Max(0, Math.Min(1, was + add));
+                        if (add != 0) { v.SetMasterVolume(now, ref none); if (add > 0) v.SetMute(false, ref none); }
+                    }
+                }
+                catch (Exception) { }
+            }
+            used.Reverse(); foreach (var u in used) Marshal.ReleaseComObject(u); return now;
+        }
+
+        [ComImport, Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface ISimple { void SetMasterVolume(float v, ref Guid c); void GetMasterVolume(out float v); void SetMute([MarshalAs(UnmanagedType.Bool)] bool m, ref Guid c); void GetMute([MarshalAs(UnmanagedType.Bool)] out bool m); }
         [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IEnum { void EnumAudioEndpoints(int flow, int mask, out IColl c); }
         [ComImport, Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IColl { void GetCount(out int n); void Item(int i, out IDev d); }
         [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IDev { void Activate(ref Guid g, int c, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o); }

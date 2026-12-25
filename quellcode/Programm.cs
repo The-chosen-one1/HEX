@@ -89,8 +89,8 @@ namespace Cockpit
         {
             sink = new Sink(this); saveTimer = new Timer { Interval = 600 }; saveTimer.Tick += (o, e) => { saveTimer.Stop(); Cfg.Save(cfgFile); };
             Audio.MicChanged += m => Post(() => { if (Cfg.Overlay) Osd.Say(m ? "Mikro stumm" : "Mikro an", m ? "#FF3040" : "#30E080"); }); Audio.Start();
-            ReadLocks(true); Engine.Start(); BuildTray(); ApplyHotkeys(); ApplyRules(); ReadBattery(null);
-            matrix.Changed += s => Post(() => Physical(s)); matrix.Status += r => { if (r[1] == 0x72) Catch.Tick(); Post(() => FromKeyboard(r)); }; matrix.Start(); if (Program.Probe == null) ThreadPool.QueueUserWorkItem(o => Rename());
+            ReadLocks(true); Engine.Start(); BuildTray(); ApplyHotkeys(); ApplyRules(); ReadBattery(null); ReadState(); Catch.Pressed = d => Post(() => WheelPress(d)); Player.Held = x => { int k; return Layout.ById.TryGetValue(x.Key, out k) && phys.Contains(k); };
+            matrix.Changed += s => Post(() => Physical(s)); matrix.Status += r => { if (r[1] == 0x72) Catch.Tick(r[2] == 2); Post(() => FromKeyboard(r)); }; matrix.Start(); if (Program.Probe == null) ThreadPool.QueueUserWorkItem(o => Rename());
             slow = new Timer { Interval = 1000 }; slow.Tick += (o, e) => Slow(); slow.Start(); if (Program.Probe != null) { var t = new Timer { Interval = 3000 }; t.Tick += (o, e) => Log.Write("Probe: hoert " + Engine.Music.Hearing + ", Pegel " + Engine.Music.Now.Level.ToString("0.00") + ", Schläge " + Engine.Music.Now.Beats + ", Drops " + Engine.Music.Now.Drops + ", Cover " + (Engine.Cover.Colors == null ? "-" : string.Join(" ", Engine.Cover.Colors.Select(z => z.Hex))) + ", Bild " + Engine.Sound.Scene + ", Signal " + Engine.Signal.Count + " frisch " + Engine.Signal.Fresh + ", Balken " + string.Join(" ", Engine.Music.Now.Bands.Select(x => ((int)(x * 9)).ToString()))); t.Start(); }
             ThreadPool.RegisterWaitForSingleObject(show, (o, t) => Post(Open), null, -1, false);
             ThreadPool.RegisterWaitForSingleObject(end, (o, t) => Post(Quit), null, -1, true);
@@ -201,6 +201,7 @@ namespace Cockpit
                 if (phys.Contains(WinKey)) { if (Engine.WinLock && !Within(lockAt, 300)) SetWinLock(false); }     // Windows hat die Taste gesehen, also ist sie frei
                 else if (phys.Contains(F5) && Cfg.MicKeyOn && learning == null) MicKey();
             }
+            if (scan == "01" && isDown && Player.Playing != null) Player.Stop();     // Esc haelt jedes Makro an
             if (scan == "1E") winA = isDown; if (scan == "20") winD = isDown; if (scan == "3A" && isDown) capsSeen = Environment.TickCount;
             if (Recording != null) { Recording(scan, isDown); if (isDown) held.Add(scan); else held.Remove(scan); return; }
             if (isDown) { int a = Array.IndexOf(ArrowScans, scan); if (a >= 0) arrowSeen[a] = Environment.TickCount; if (a == 3 && held.Count == 0) After(25, LearnRight); }
@@ -248,6 +249,7 @@ namespace Cockpit
         }
         public void SetTap(bool on)
         {
+            if (Cfg.Tap == (on ? 1 : 0) && Within(tapSaidAt, 1500)) return; tapSaidAt = Environment.TickCount;     // dieselbe Nachricht kommt manchmal doppelt
             Cfg.Tap = on ? 1 : 0; tapSame = 0; warned = false; Engine.TapChanged(); if (saveTimer != null) SaveSoon(); if (!Cfg.Overlay) return;
             string t = on ? "Speed Tap an" : "Speed Tap aus"; if (Shown != null) Shown(t); else if (sink != null) Osd.Say(t, on ? "#30E080" : "#FF3040");
         }
@@ -277,24 +279,25 @@ namespace Cockpit
             switch (what)
             {
                 case "play": Media(0xB3); break; case "next": Media(0xB0); break; case "prev": Media(0xB1); break; case "louder": Media(0xAF); break; case "quieter": Media(0xAE); break; case "mute": Media(0xAD); break;
+                case "splouder": Spot("hoch"); break; case "spquieter": Spot("runter"); break; case "spnext": Spot("weiter"); break; case "spprev": Spot("zurueck"); break; case "spopen": Spot("auf"); break;
                 case "mic": Audio.ToggleMic(); break; case "shot": Player.Play(Combo("shot", "Win LShift S")); break; case "desktop": Player.Play(Combo("desktop", "Win D")); break; case "lock": Native.LockWorkStation(); break;
                 case "tasks": Open("taskmgr.exe"); break; case "calc": Open("calc.exe"); break; case "lightnext": Next(1); break; case "lightprev": Next(-1); break; case "lightoff": if (Cfg.Light > 0) { lightWas = Cfg.Light; SetLight(0); } else SetLight(lightWas); break;
             }
         }
 
         // ---------- Eigene Rad-Funktion ----------
-        public static readonly string[][] WheelFns = { new[]{"scroll","Scrollen"}, new[]{"zoom","Zoom"}, new[]{"seite","Seitlich scrollen"}, new[]{"tabs","Tabs wechseln"}, new[]{"undo","Rückgängig"}, new[]{"licht","Licht wechseln"}, new[]{"eigene","Eigene Tasten"} };
+        public static readonly string[][] WheelFns = { new[]{"scroll","Scrollen"}, new[]{"spotify","Spotify"}, new[]{"tabs","Tabs wechseln"}, new[]{"zoom","Zoom"}, new[]{"seite","Seitlich scrollen"}, new[]{"undo","Rückgängig"}, new[]{"licht","Licht wechseln"}, new[]{"eigene","Eigene Tasten"} };
         public readonly WheelCatch Catch = new WheelCatch(); int wheelSum, lightWas = 100;
         public bool WheelOwn { get { return Cfg.WheelFn != "scroll" && WheelFns.Any(f => f[0] == Cfg.WheelFn) && !(Cfg.WheelFn == "eigene" && Cfg.WheelA == "" && Cfg.WheelB == ""); } }
         public string WheelNow { get { return sure || Cfg.WheelMode >= 0 ? WheelNames[Math.Max(0, Math.Min(3, Cfg.WheelMode))].Substring(5) : ""; } }
-        public void SyncWheel() { if (sink != null) Catch.Set(sure && Cfg.WheelMode == 3 && WheelOwn && !(InGame && Cfg.KeysPause)); }
+        public void SyncWheel() { if (sink == null) return; Catch.Buttons = Cfg.WheelFn == "spotify"; Catch.Set(sure && Cfg.WheelMode == 3 && WheelOwn && !WheelPaused); }
         void WheelTurn(bool up)
         {
-            if (!WheelOwn || InGame && Cfg.KeysPause) return; if (Did != null) { Did("rad " + Cfg.WheelFn + (up ? " hoch" : " runter")); return; }
+            if (!WheelOwn || WheelPaused) return; if (Did != null) { Did("rad " + Cfg.WheelFn + (up ? " hoch" : " runter")); return; }
             switch (Cfg.WheelFn)
             {
                 case "zoom": Send.Wheel(up ? 120 : -120, true, false); break; case "seite": Send.Wheel(up ? 120 : -120, false, true); break;
-                case "tabs": Player.Play(Combo(up ? "tab1" : "tab2", up ? "LCtrl Tab" : "LCtrl LShift Tab")); break; case "undo": Player.Play(Combo(up ? "undo1" : "undo2", up ? "LCtrl Y" : "LCtrl Z")); break;
+                case "spotify": Spot(up ? "hoch" : "runter"); break; case "tabs": Player.Play(Combo(up ? "tab1" : "tab2", TabKeys(ProgramInFront(), up))); break; case "undo": Player.Play(Combo(up ? "undo1" : "undo2", up ? "LCtrl Y" : "LCtrl Z")); break;
                 case "licht": wheelSum += up ? 1 : -1; if (Math.Abs(wheelSum) >= 2) { wheelSum = 0; Next(up ? 1 : -1); } break;
                 case "eigene": { string k = up ? Cfg.WheelA : Cfg.WheelB; if (k != "") Player.Play(Combo(up ? "rad1" : "rad2", k)); break; }
             }
@@ -347,7 +350,7 @@ namespace Cockpit
             if (code != 1 && code != 4) return;
             if (!Within(wheelAt, 400)) { wheelLight = Cfg.Light; alone = 0; ticks = 0; } wheelAt = Environment.TickCount;
             if (sure && Cfg.WheelMode == 3) { WheelTurn(code == (Cfg.WheelUp == 4 ? 4 : 1)); return; }
-            bool dim = sure && Cfg.WheelMode == 2; if (dim) Dim(code); else if (!sure) { ticks++; Listen(true); } int nr = ticks;
+            bool dim = sure && Cfg.WheelMode == 2; if (dim) Dim(code); else if (!sure) { ticks++; Listen(true); if (ticks == 1) ReadState(); } int nr = ticks;
             After(60, () =>
             {
                 if (WithMedia) { alone = 0; if (dim && Cfg.WheelMode == 2 && Cfg.Light != wheelLight) SetLight(wheelLight); Cfg.WheelMode = mediaKind; sure = true; SyncWheel(); return; }
@@ -369,7 +372,7 @@ namespace Cockpit
         }
         public void FromKeyboard(byte[] r)
         {
-            if (r[1] == 0x72) Wheel(r[2]);
+            if (r[1] == 0x72) { if (r[2] == 2) WheelButton(); else Wheel(r[2]); }
             if (r[1] == 0x91) SetWheel(r[4]);
             if (r[1] == 0x70 && r[2] == 0x02) SetWinLock(!Engine.WinLock);
             if (r[1] == 0x78 && r[4] <= 1) TapReport(r[4] == 1);
@@ -412,13 +415,13 @@ namespace Cockpit
             if (beat % 3 == 0) ReadLocks(false);
             // Verlorene Loslass-Meldungen (z. B. Sperrbildschirm) nicht ewig mitschleppen
             if (held.Count > 0 && Native.IdleSeconds() > 3 && learning == null) { held.Clear(); winA = winD = false; if (KeysLost != null) KeysLost(); }
-            CheckGame(); if (++beat % 300 == 0) ReadBattery(null); if (beat % 600 == 90) FirmwareTick();
+            CheckGame(); if (++beat % 300 == 0) { ReadBattery(null); ReadState(); } if (beat % 600 == 90) FirmwareTick();
         }
         void CheckGame()
         {
-            string id = null, n = ProgramInFront(); var g = Cfg.Games.FirstOrDefault(x => x.Process.Equals(n, StringComparison.OrdinalIgnoreCase)); if (g != null) id = g.ProfileId;
+            string id = null, n = ProgramInFront(); var g = Cfg.Games.FirstOrDefault(x => x.Process.Equals(n, StringComparison.OrdinalIgnoreCase)); if (g != null && !string.IsNullOrEmpty(g.ProfileId)) id = g.ProfileId;
             bool game = g != null || n != "" && !NoGames.Contains(n) && Native.FrontIsFull(); if (game != InGame) { InGame = game; if (game) Player.Stop(); ApplyRules(); }
-            SyncWheel(); if (!n.Equals("cs2", StringComparison.OrdinalIgnoreCase)) warned = false; else if (Cfg.Tap == 1 && !warned) { warned = true; Osd.Say("Speed Tap ist an, in CS2 verboten: Fn + Caps", "#FF3040"); }
+            SyncWheel(); TapGame(n, g); if (!n.Equals("cs2", StringComparison.OrdinalIgnoreCase)) warned = false; else if (Cfg.Tap == 1 && !warned && !Within(tapSetAt, 3000)) { warned = true; Osd.Say("Speed Tap ist an, in CS2 verboten: Fn + Caps", "#FF3040"); }
             if (id == lastAuto) return; lastAuto = id; Engine.AutoProfileId = id;
             if (Cfg.Overlay) { var p = Engine.Current; Osd.Say(p.Name, p.Colors[0]); }
         }

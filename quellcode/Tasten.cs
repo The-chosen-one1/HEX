@@ -8,22 +8,26 @@ using System.Threading;
 
 namespace Cockpit
 {
-    // Mods: 1 Alt, 2 Ctrl, 4 Umschalt, 8 Windows. Kind: tasten, text, start, aktion, makro. Repeat 0 = bis nochmal gedrueckt wird
+    // Mods: 1 Alt, 2 Ctrl, 4 Umschalt, 8 Windows. Kind: tasten, text, start, aktion, makro. Repeat 0 = bis nochmal gedrueckt wird, -1 = solange gehalten. Gap: alle Pausen gleich lang (ms), 0 = wie aufgenommen
     public class KeyRule
     {
         public string Id { get; set; } public string Key { get; set; } public int Mods { get; set; } public string Kind { get; set; } public string Value { get; set; }
-        public int Repeat { get; set; } public bool Fast { get; set; } public bool On { get; set; }
-        public KeyRule() { Id = Guid.NewGuid().ToString("N").Substring(0, 8); Key = ""; Kind = "aktion"; Value = ""; Repeat = 1; On = true; }
+        public int Repeat { get; set; } public bool Fast { get; set; } public int Gap { get; set; } public string Name { get; set; } public bool On { get; set; }
+        public KeyRule() { Id = Guid.NewGuid().ToString("N").Substring(0, 8); Key = ""; Kind = "aktion"; Value = ""; Name = ""; Repeat = 1; On = true; }
         public KeyRule Copy() { return (KeyRule)MemberwiseClone(); }
     }
+    // Scan: Tastennummer, oder M1 bis M5 Maustaste, WU/WD Mausrad, P Pause, T + Zeichen als Hex = Text
     public class Step { public bool Down; public string Scan; public int Wait; }
+    // Ein Baustein im Makro-Bild. Kind: 0 kurz druecken, 1 druecken und halten, 2 loslassen, 3 Text, Mausrad oder Pause
+    public class Bit { public string Scan; public int Kind, Wait, Hold; public Bit Copy() { return (Bit)MemberwiseClone(); } }
 
     public static class KeyTools
     {
         public static readonly string[][] Actions = {
-            new[]{"play","Play / Pause"}, new[]{"next","Nächstes Lied"}, new[]{"prev","Voriges Lied"}, new[]{"louder","Lauter"}, new[]{"quieter","Leiser"}, new[]{"mute","Ton stumm"}, new[]{"mic","Mikro stumm / an"},
-            new[]{"shot","Bildschirm-Ausschnitt"}, new[]{"desktop","Desktop zeigen"}, new[]{"lock","PC sperren"}, new[]{"tasks","Task-Manager"}, new[]{"calc","Rechner"},
-            new[]{"lightnext","Nächstes Licht"}, new[]{"lightprev","Voriges Licht"}, new[]{"lightoff","Licht aus / an"}, new[]{"nothing","Nichts (Taste aus)"} };
+            new[]{"play","Play / Pause","Musik"}, new[]{"next","Nächstes Lied","Musik"}, new[]{"prev","Voriges Lied","Musik"}, new[]{"louder","Lauter","Musik"}, new[]{"quieter","Leiser","Musik"}, new[]{"mute","Ton stumm","Musik"},
+            new[]{"spopen","Spotify nach vorne","Nur Spotify"}, new[]{"spnext","Nächster Song","Nur Spotify"}, new[]{"spprev","Letzter Song","Nur Spotify"}, new[]{"splouder","Spotify lauter","Nur Spotify"}, new[]{"spquieter","Spotify leiser","Nur Spotify"},
+            new[]{"mic","Mikro stumm / an","PC"}, new[]{"shot","Bildschirm-Ausschnitt","PC"}, new[]{"desktop","Desktop zeigen","PC"}, new[]{"lock","PC sperren","PC"}, new[]{"tasks","Task-Manager","PC"}, new[]{"calc","Rechner","PC"},
+            new[]{"lightnext","Nächstes Licht","Licht und Taste"}, new[]{"lightprev","Voriges Licht","Licht und Taste"}, new[]{"lightoff","Licht aus / an","Licht und Taste"}, new[]{"nothing","Taste ausschalten","Licht und Taste"} };
         public static string ActionName(string id) { var a = Actions.FirstOrDefault(x => x[0] == id); return a == null ? "Noch nichts gewählt" : a[1]; }
 
         public static readonly string[][] ModNames = { new[]{"2","Ctrl","LCtrl"}, new[]{"1","Alt","LAlt"}, new[]{"4","Umschalt","LShift"}, new[]{"8","Win","Win"} };
@@ -38,14 +42,16 @@ namespace Cockpit
 
         // Allein belegen darf man nur Tasten, die beim Schreiben nicht fehlen
         static readonly HashSet<string> Solo = new HashSet<string>("F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 Ins Del PgUp PgDn ^ # <".Split(' '));
+        // Zum Schreiben noetige Tasten bekommen von allein passende Zusatztasten
+        public static int AutoMods(string key) { foreach (int m in new[] { 0, 3, 6 }) if (Problem(key, m) == null) return m; return 0; }
         const string OnAltGr = " Q E M 2 3 7 8 9 0 ß + < ";
         public static string Problem(string key, int mods)
         {
             if (key == "") return "Wähl zuerst eine Taste aus.";
             if (key == "Fn" || key == "Logo") return "Diese Taste meldet sich nicht beim PC. Nimm eine andere.";
-            if (IsMod(key)) return "Das ist eine Zusatztaste. Wähl sie bei „Nur zusammen mit“ und dazu eine normale Taste.";
+            if (IsMod(key)) return "Diese Taste geht nur zusammen mit einer anderen. Klick zuerst eine normale Taste an.";
             if (key == "NEnter" || key == "Num" || key == "Caps" || key == "Esc") return "Diese Taste lässt sich nicht belegen. Nimm eine andere.";
-            bool pad = key.Length == 2 && key[0] == 'N'; if ((mods & ~4) == 0 && !Solo.Contains(key) && !pad) return "Die brauchst du zum Schreiben. Nimm bei „Nur zusammen mit“ noch Ctrl, Alt oder Win dazu.";
+            bool pad = key.Length == 2 && key[0] == 'N'; if ((mods & ~4) == 0 && !Solo.Contains(key) && !pad) return "Die brauchst du zum Schreiben. Nimm unten noch Ctrl, Alt oder Win dazu.";
             if ((mods & 3) == 3 && OnAltGr.Contains(" " + key + " ")) return "Ctrl + Alt ist dasselbe wie Alt Gr. Damit würde dir ein Zeichen wie @ oder € fehlen.";
             if (mods == 1 && (key == "Tab" || key == "F4")) return "Diese Kombi braucht Windows selbst."; return null;
         }
@@ -66,11 +72,39 @@ namespace Cockpit
             foreach (var t in (v ?? "").Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
             {
                 int c = t.IndexOf(':'); if (c < 2 || (t[0] != '+' && t[0] != '-')) continue; string s = t.Substring(1, c - 1);
-                if (int.TryParse(s, System.Globalization.NumberStyles.HexNumber, null, out hex) && int.TryParse(t.Substring(c + 1), out w)) r.Add(new Step { Down = t[0] == '+', Scan = s, Wait = Math.Max(0, Math.Min(10000, w)) });
+                if ((Special(s) || int.TryParse(s, System.Globalization.NumberStyles.HexNumber, null, out hex)) && int.TryParse(t.Substring(c + 1), out w)) r.Add(new Step { Down = t[0] == '+', Scan = s, Wait = Math.Max(0, Math.Min(10000, w)) });
             }
             return r;
         }
-        public static string KeyOf(string scan) { int k; return Layout.ByScan.TryGetValue(scan, out k) ? Name(Layout.Keys[k].Id) : "?"; }
+        public static bool Special(string s) { return s == "P" || s == "WU" || s == "WD" || s.Length == 2 && s[0] == 'M' && s[1] >= '1' && s[1] <= '5' || s[0] == 'T' && s.Length % 4 == 1 && s.Skip(1).All(Uri.IsHexDigit); }
+        public static bool OneShot(string s) { return s == "P" || s == "WU" || s == "WD" || s[0] == 'T'; }
+        public static string TextStep(string t) { return "T" + string.Concat((t ?? "").Replace("\r", "").Select(c => ((int)c).ToString("X4"))); }
+        public static string TextOf(string s) { var b = new StringBuilder(); for (int i = 1; i + 4 <= s.Length; i += 4) b.Append((char)Convert.ToInt32(s.Substring(i, 4), 16)); return b.ToString(); }
+        static readonly Dictionary<string, string> Extra = new Dictionary<string, string> { {"M1","Linksklick"},{"M2","Rechtsklick"},{"M3","Mittelklick"},{"M4","Maus zurück"},{"M5","Maus vor"},{"WU","Mausrad hoch"},{"WD","Mausrad runter"},{"P","Pause"} };
+
+        // Aus der Aufnahme werden Bausteine: runter und gleich wieder hoch ist ein Tippen
+        public static List<Bit> Bits(string v)
+        {
+            var l = Read(v); var r = new List<Bit>();
+            for (int i = 0; i < l.Count; i++)
+            {
+                var a = l[i]; if (OneShot(a.Scan)) { if (a.Down) r.Add(new Bit { Scan = a.Scan, Kind = 3, Wait = a.Wait }); continue; }
+                if (a.Down && i + 1 < l.Count && !l[i + 1].Down && l[i + 1].Scan == a.Scan) { r.Add(new Bit { Scan = a.Scan, Wait = a.Wait, Hold = l[i + 1].Wait }); i++; } else r.Add(new Bit { Scan = a.Scan, Kind = a.Down ? 1 : 2, Wait = a.Wait });
+            }
+            return r;
+        }
+        public static string Join(List<Bit> l) { return Write(l.SelectMany(b => b.Kind == 0 ? new[] { new Step { Down = true, Scan = b.Scan, Wait = b.Wait }, new Step { Scan = b.Scan, Wait = b.Hold } } : new[] { new Step { Down = b.Kind != 2, Scan = b.Scan, Wait = b.Wait } })); }
+        // Wer das Halten loescht, loescht auch das Loslassen dazu und umgekehrt
+        public static void Drop(List<Bit> l, int i)
+        {
+            var b = l[i]; int j = b.Kind == 1 ? l.FindIndex(i, x => x.Scan == b.Scan && x.Kind == 2) : b.Kind == 2 ? l.FindLastIndex(i, x => x.Scan == b.Scan && x.Kind == 1) : -1; l.RemoveAt(Math.Max(i, j)); if (j >= 0) l.RemoveAt(Math.Min(i, j));
+        }
+        public static bool CanMove(List<Bit> l, int i, int by) { int j = i + by; return j >= 0 && j < l.Count && (l[i].Scan != l[j].Scan || l[i].Kind == 3 || l[i].Kind == 0 && l[j].Kind == 0); }
+        public static string Label(Bit b) { return b.Scan[0] == 'T' ? "„" + Cut(TextOf(b.Scan), 18) + "“" : b.Scan == "P" ? "Pause " + b.Wait + " ms" : KeyOf(b.Scan) + (b.Kind == 1 ? " halten" : b.Kind == 2 ? " los" : ""); }
+        static string Cut(string t, int n) { t = t.Replace('\n', ' '); return t.Length > n ? t.Substring(0, n - 1) + "…" : t; }
+        public static int Length(KeyRule r) { return Read(r.Value).Sum(s => KeyPlayer.WaitOf(r, s)); }
+
+        public static string KeyOf(string scan) { string x; if (Extra.TryGetValue(scan, out x)) return x; int k; return Layout.ByScan.TryGetValue(scan, out k) ? Name(Layout.Keys[k].Id) : "?"; }
         public static string Describe(KeyRule r)
         {
             string v = r.Value ?? "";
@@ -79,7 +113,7 @@ namespace Cockpit
                 case "tasten": return v == "" ? "Noch keine Tasten" : "Drückt " + Combo(v);
                 case "text": { string one = v.Replace("\r", "").Replace('\n', ' '); return one == "" ? "Noch kein Text" : "Schreibt „" + (one.Length > 34 ? one.Substring(0, 33) + "…" : one) + "“"; }
                 case "start": { string n = v.TrimEnd('\\', '/'); int i = n.LastIndexOfAny(new[] { '\\', '/' }); return v == "" ? "Noch nichts zum Öffnen" : "Öffnet " + (v.Contains("://") || i < 0 ? n : n.Substring(i + 1)); }
-                case "makro": { int n = Read(v).Count(s => s.Down); return n == 0 ? "Noch nichts aufgenommen" : "Makro mit " + n + (n == 1 ? " Taste" : " Tasten") + (r.Repeat == 0 ? ", läuft bis du nochmal drückst" : r.Repeat > 1 ? ", " + r.Repeat + " mal" : ""); }
+                case "makro": { int n = Bits(v).Count(b => b.Kind != 2); return n == 0 ? "Noch nichts aufgenommen" : (string.IsNullOrEmpty(r.Name) ? "Makro mit " + n + (n == 1 ? " Schritt" : " Schritten") : "Makro „" + r.Name + "“") + (r.Repeat == 0 ? ", läuft bis du nochmal drückst" : r.Repeat < 0 ? ", läuft solange du hältst" : r.Repeat > 1 ? ", " + r.Repeat + " mal" : ""); }
                 default: return ActionName(v);
             }
         }
@@ -108,6 +142,12 @@ namespace Cockpit
             if (c == '\r') return; if (c == '\n') { Key("1C", true); Key("1C", false); return; }
             Out(new[] { new Input { Type = 1, Scan = c, Flags = 4 }, new Input { Type = 1, Scan = c, Flags = 6 } });
         }
+        public static void Button(int nr, bool down)
+        {
+            int[] f = { 0x02, 0x08, 0x20, 0x80, 0x80 }; Out(new[] { new Input { Type = 0, MouseFlags = down ? f[nr - 1] : f[nr - 1] << 1, Data = nr == 4 ? 1 : nr == 5 ? 2 : 0 } });
+        }
+        // Unbelegte Taste: Windows erlaubt danach, ein Fenster nach vorne zu holen
+        public static void Nudge() { Out(new[] { Virtual(0xE8, true), Virtual(0xE8, false) }); }
         // Noch gehaltene Zusatztasten loslassen, sonst wird aus „a“ zum Beispiel Ctrl + A
         public static void FreeMods()
         {
@@ -128,7 +168,7 @@ namespace Cockpit
         public string Playing { get { return now; } }
         public bool Recent { get { return now != null || unchecked(Environment.TickCount - ended) < 80; } }
         public Func<IntPtr> Front = Native.GetForegroundWindow;
-        public void Stop() { run++; }
+        public void Stop() { run++; } public Func<KeyRule, bool> Held = x => false;
         public void Play(KeyRule r)
         {
             lock (gate)
@@ -143,21 +183,25 @@ namespace Cockpit
             Send.FreeMods();
             if (r.Kind == "text") { foreach (char c in r.Value ?? "") { if (run != me) return; Send.Text(c); Thread.Sleep(4); } return; }
             var steps = r.Kind == "makro" ? KeyTools.Read(r.Value) : Press(r.Value); if (steps.Count == 0) return;
-            IntPtr front = Front(); int rounds = r.Kind == "makro" ? r.Repeat : 1; var down = new List<string>();
+            IntPtr front = Front(); int rounds = r.Kind == "makro" ? Math.Max(0, r.Repeat) : 1; bool hold = r.Kind == "makro" && r.Repeat < 0; var down = new List<string>();
             try
             {
                 for (int n = 0; rounds == 0 || n < rounds; n++)
                 {
-                    if (n > 0 && !Wait(r.Fast ? 30 : 120, me)) return; if (rounds == 0 && Front() != front) return;     // Fenster gewechselt: Dauerlauf endet
+                    if (n > 0 && !Wait(r.Fast ? 30 : 120, me)) return; if (hold && !Held(r)) return; if (rounds == 0 && Front() != front) return;     // Fenster gewechselt: Dauerlauf endet
                     foreach (var s in steps)
                     {
-                        int w = r.Kind == "makro" && r.Fast ? Math.Min(s.Wait, 15) : s.Wait; if (!Wait(w, me)) return;
-                        Send.Key(s.Scan, s.Down); if (s.Down) { if (!down.Contains(s.Scan)) down.Add(s.Scan); } else down.Remove(s.Scan);
+                        if (!Wait(WaitOf(r, s), me)) return; if (KeyTools.OneShot(s.Scan)) { if (s.Down) Once(s.Scan, me); continue; }
+                        Fire(s.Scan, s.Down); if (s.Down) { if (!down.Contains(s.Scan)) down.Add(s.Scan); } else down.Remove(s.Scan);
                     }
                 }
             }
-            finally { for (int i = down.Count - 1; i >= 0; i--) Send.Key(down[i], false); }       // nie eine Taste haengen lassen
+            finally { for (int i = down.Count - 1; i >= 0; i--) Fire(down[i], false); }       // nie eine Taste haengen lassen
         }
+        // Eine selbst eingebaute Pause bleibt immer so lang, wie sie eingestellt ist
+        public static int WaitOf(KeyRule r, Step s) { return r.Kind != "makro" || s.Scan == "P" ? s.Wait : r.Fast ? Math.Min(s.Wait, 15) : r.Gap > 0 ? r.Gap : s.Wait; }
+        static void Fire(string scan, bool isDown) { if (scan[0] == 'M') Send.Button(scan[1] - '0', isDown); else Send.Key(scan, isDown); }
+        void Once(string s, int me) { if (s == "WU" || s == "WD") Send.Wheel(s == "WU" ? 120 : -120, false, false); else if (s[0] == 'T') foreach (char c in KeyTools.TextOf(s)) { if (run != me) return; Send.Text(c); Thread.Sleep(4); } }
         public static List<Step> Press(string ids)
         {
             var l = (ids ?? "").Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Select(KeyTools.Scan).Where(s => s != "").ToList(); var r = l.Select(s => new Step { Down = true, Scan = s }).ToList();
@@ -192,10 +236,12 @@ namespace Cockpit
         [DllImport("user32.dll")] static extern bool PostThreadMessage(int thread, int m, IntPtr w, IntPtr l);
         [DllImport("kernel32.dll")] static extern int GetCurrentThreadId();
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string n);
-        readonly ManualResetEvent tick = new ManualResetEvent(false); int tickAt; bool any; int thread; Proc keep; bool on;
+        readonly ManualResetEvent tick = new ManualResetEvent(false); int tickAt, pressAt; bool any, anyPress, eatUp; int thread; public bool Buttons; public Action<bool> Pressed; Proc keep; bool on;
         public int Eaten, Passed; public bool AlsoInjected;      // nur fuer den Test
         public bool On { get { return on; } }
-        public void Tick() { if (!on) return; tickAt = Environment.TickCount; any = true; tick.Set(); }
+        public void Tick(bool press = false) { if (!on) return; if (press) { pressAt = Environment.TickCount; anyPress = true; } else { tickAt = Environment.TickCount; any = true; } tick.Set(); }
+        bool Near(bool press) { return (press ? anyPress : any) && unchecked(Environment.TickCount - (press ? pressAt : tickAt)) <= 40; }
+        bool Mine(bool press) { if (Near(press)) return true; tick.Reset(); if (Near(press)) return true; return tick.WaitOne(12) && Near(press); }
         public void Set(bool want)
         {
             if (want == on) return; on = want;
@@ -209,10 +255,11 @@ namespace Cockpit
         }
         IntPtr Hook(int code, IntPtr w, IntPtr l)
         {
-            if (code == 0 && w.ToInt32() == 0x020A && ((Marshal.ReadInt32(l, 12) & 1) == 0 || AlsoInjected))
+            int m = code == 0 ? w.ToInt32() : 0; if (m == 0x0200 || m == 0) return CallNextHookEx(IntPtr.Zero, code, w, l);     // Mausbewegung sofort durchlassen
+            if ((m == 0x020A || Buttons && (m == 0x0207 || m == 0x0208)) && ((Marshal.ReadInt32(l, 12) & 1) == 0 || AlsoInjected))
             {
-                bool mine = any && unchecked(Environment.TickCount - tickAt) <= 40; if (!mine) { tick.Reset(); mine = any && unchecked(Environment.TickCount - tickAt) <= 40 || tick.WaitOne(12); }
-                if (mine) { Eaten++; return new IntPtr(1); } Passed++;
+                if (m == 0x0208) { if (!eatUp) return CallNextHookEx(IntPtr.Zero, code, w, l); eatUp = false; if (Pressed != null) Pressed(false); return new IntPtr(1); }
+                if (Mine(m == 0x0207)) { Eaten++; if (m == 0x0207) { eatUp = true; if (Pressed != null) Pressed(true); } return new IntPtr(1); } Passed++;
             }
             return CallNextHookEx(IntPtr.Zero, code, w, l);
         }

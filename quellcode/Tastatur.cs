@@ -202,12 +202,11 @@ namespace Cockpit
             return true;
         }
 
-        // Zurueck zum eingebauten Regenbogen der Tastatur (nicht dauerhaft gespeichert).
+        // Wenn HEX nicht mehr steuert: das gespeicherte Licht zeigen, sonst den eingebauten Regenbogen
+        public Func<string> Stored = () => "";
         public void Release()
         {
-            byte[] head = { 0, 0x51, 0x2C, 4, 0, 0x48, 0x64, 0, 0, 2, 7, 0x0E, 0xF5, 0, 0xFF, 0x1D, 0, 6, 0xFF, 0x2B, 0, 0xFA, 0xFF, 0x39, 1, 0xFF, 0, 0x48, 0xFF, 0xF6, 0, 0x56, 0xFF, 0x78, 7, 0x64, 0xFF, 0, 0x0D };
-            var p = new byte[65]; Array.Copy(head, p, head.Length);
-            if (Connected) Write(p);
+            var a = (Stored() ?? "").Split('|'); var head = a.Length == 2 ? Effect(a[0], Rgb.Parse(a[1])) : Wave; var p = new byte[65]; Array.Copy(head, 0, p, 1, head.Length); if (Connected) Write(p);
         }
 
         bool Write(byte[] p)
@@ -219,10 +218,17 @@ namespace Cockpit
         // Rueckgabe: Prozent, oder -1. laedt = Kabel laedt gerade.
         public static int ReadBattery(out bool charging)
         {
-            charging = false; var r = Ask(0x01); if (r == null) return -1; charging = r[9] == 1; return r[6] <= 100 ? r[6] : -1;
+            charging = false; var r = Ask(0x12, 0x01); if (r == null) return -1; charging = r[9] == 1; return r[6] <= 100 ? r[6] : -1;
         }
-        // Reine Lesefrage: 0 = Firmware-Version, 1 = Akku. Antwort oder null
-        public static byte[] Ask(byte what)
+        // Eingebaute Effekte. Aufbau wie bei Gear Link von ASUS: 51 2C, Nummer, 0, Tempo, Helligkeit, Farbart, FF FF, Farben
+        public static byte[] Effect(string fx, Rgb c)
+        {
+            if (fx == "Regenbogen") return Wave; int nr = fx == "Atmen" ? 1 : fx == "Farbwechsel" ? 2 : 0; var p = new byte[] { 0x51, 0x2C, (byte)nr, 0, 0x48, 0x64, 0, 0xFF, 0xFF, 0, 0, 0 }; if (nr != 2) { p[9] = c.R; p[10] = c.G; p[11] = c.B; } return p;
+        }
+        static readonly byte[] Wave = { 0x51, 0x2C, 4, 0, 0x48, 0x64, 0, 0, 2, 7, 0x0E, 0xF5, 0, 0xFF, 0x1D, 0, 6, 0xFF, 0x2B, 0, 0xFA, 0xFF, 0x39, 1, 0xFF, 0, 0x48, 0xFF, 0xF6, 0, 0x56, 0xFF, 0x78, 7, 0x64, 0xFF, 0, 0x0D };
+
+        // Schickt einen Befehl und wartet auf die Antwort, die mit denselben zwei Zeichen beginnt. Zum Lesen: 12 00 Firmware, 12 01 Akku, 22 01 Rad-Modus, 25 01 Speed Tap
+        public static byte[] Ask(params byte[] head)
         {
             string p = FindPath();
             if (p == null) return null;
@@ -232,14 +238,14 @@ namespace Cockpit
             {
                 using (var fs = new System.IO.FileStream(h, System.IO.FileAccess.ReadWrite, 65, true))
                 {
-                    var q = new byte[65]; q[1] = 0x12; q[2] = what;
+                    var q = new byte[65]; Array.Copy(head, 0, q, 1, head.Length);
                     if (!fs.WriteAsync(q, 0, 65).Wait(500)) return null;
                     fs.Flush();
                     for (int i = 0; i < 40; i++)
                     {
                         var r = new byte[65]; Task<int> t = fs.ReadAsync(r, 0, 65);
                         if (!t.Wait(400)) return null;
-                        if (r[1] == 0x12 && r[2] == what) return r;
+                        if (r[1] == head[0] && r[2] == head[1]) return r;
                     }
                 }
             }

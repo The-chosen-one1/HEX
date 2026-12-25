@@ -17,7 +17,7 @@ namespace Cockpit
         public const string Page = "https://gearlink.asus.com/";
 
         // Die Tastatur nennt ihre Version selbst, zum Beispiel 8.00.05
-        public static string Own() { var r = KeyboardDevice.Ask(0x00); return r == null ? "" : Clean(r[7].ToString("X2") + "." + r[6].ToString("X2") + "." + r[5].ToString("X2")); }
+        public static string Own() { var r = KeyboardDevice.Ask(0x12, 0x00); return r == null ? "" : Clean(r[7].ToString("X2") + "." + r[6].ToString("X2") + "." + r[5].ToString("X2")); }
         public static string Clean(string v) { return v != null && Regex.IsMatch(v, @"^\d{1,3}\.\d{1,3}\.\d{1,3}$") && v.Trim('0', '.') != "" ? int.Parse(v.Split('.')[0]) + v.Substring(v.IndexOf('.')) : ""; }
         public static bool Newer(string a, string than)
         {

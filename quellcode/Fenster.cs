@@ -71,7 +71,7 @@ namespace Cockpit
             StateChanged += (o, e) => { if (WindowState == WindowState.Minimized) timer.Stop(); else timer.Start(); };
             // Im Tastentest sollen Leertaste, Enter und Tab nichts anklicken
             PreviewKeyDown += (o, e) => { if ((Page == "Tastentest" || app.Recording != null) && e.SystemKey != System.Windows.Input.Key.F4) e.Handled = true; };
-            app.KeySeen = KeyEvent; app.KeysLost = down.Clear; app.InFront = () => IsActive; app.Refresh = () => { if (Page == "Licht" || Page == "Malen") Go(Page); };
+            app.KeySeen = KeyEvent; app.KeysLost = down.Clear; app.InFront = () => IsActive; app.Refresh = () => { if (Page == "Licht" || Page == "Malen" || Page == "Rad") Go(Page); };
             app.ShowWindow = () => { Show(); if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; Activate(); };
             Go("Licht");
         }
@@ -125,8 +125,8 @@ namespace Cockpit
         {
             foreach (var x in scrolls) offsets[x.Key] = x.Value.VerticalOffset; scrolls.Clear(); minis.Clear();
             bool fresh = page != Page || host.Content == null; if (fresh) offsets.Clear();
-            if (page != Page) { StopGrab(); draft = page == "Tasten" ? draft : null; if (later != null) later.Stop(); }
-            Page = page; onTick = null; View.CanPaint = page == "Malen" || page == "Tasten" && draft != null; View.Tested = page == "Tastentest" ? tested : page == "Tasten" && draft != null && draft.Key != "" ? new HashSet<int> { Layout.ById[draft.Key] } : null;
+            if (page != Page) { StopGrab(); draft = page == "Tasten" ? draft : null; undo = null; storeSaid = ""; if (later != null) later.Stop(); }
+            Page = page; onTick = null; if (page == "Rad" && fresh || page == "Spiele" && fresh) app.ReadState(); View.CanPaint = page == "Malen" || page == "Tasten"; View.Hand = page == "Tasten"; View.Tested = page == "Tastentest" ? tested : page == "Tasten" ? MarkedKeys() : null;
             nav.Children.Clear();
             for (int i = 0; i < Pages.Length; i++)
             {
@@ -381,7 +381,7 @@ namespace Cockpit
                 Note("Ist die Farbe gleich wie der Hintergrund, nimmt HEX automatisch Weiß oder Rot, damit du sie siehst."));
         }
         Button Pick(string hex, Action<string> set) { return U.Picker(hex, 28, set, () => { app.Save(); Go("Anzeigen"); }); }
-        static void Tight(Panel w) { foreach (FrameworkElement c in w.Children) c.Margin = new Thickness(6, 0, 0, 0); }
+        static FrameworkElement Tight(Panel w) { foreach (FrameworkElement c in w.Children) c.Margin = new Thickness(6, 0, 0, 0); return w; }
         Button Demo(string what) { return U.Btn("Zeigen", () => en.Test(what)); }
         static TextBlock Note(string s) { var t = U.Hint(s); t.Margin = new Thickness(0, 14, 0, 0); t.MaxWidth = 640; t.HorizontalAlignment = HorizontalAlignment.Left; return t; }
 
@@ -473,15 +473,17 @@ namespace Cockpit
             var rules = new List<UIElement>();
             foreach (var g in cfg.Games)
             {
-                var gg = g; var w = new WrapPanel { MaxWidth = 620 };
-                foreach (var p in cfg.Profiles) { var pp = p; var c = U.Chip(p.Name, p.Id == g.ProfileId, () => { gg.ProfileId = pp.Id; app.Save(); Go("Spiele"); }); c.FontSize = 13; c.Padding = new Thickness(10, 5, 10, 5); w.Children.Add(c); }
-                rules.Add(U.Row(g.Process, "", w, U.Btn("Entfernen", () => { cfg.Games = cfg.Games.Where(z => z != gg).ToList(); app.Save(); Go("Spiele"); })));
+                var gg = g; var w = new WrapPanel(); Action<string, bool, Action> chip = (t, on, a) => { var c = U.Chip(t, on, () => { a(); app.Save(); Go("Spiele"); }); c.FontSize = 13; c.Padding = new Thickness(10, 5, 10, 5); w.Children.Add(c); };
+                chip("So lassen", string.IsNullOrEmpty(g.ProfileId), () => gg.ProfileId = ""); foreach (var p in cfg.Profiles) { var pp = p; chip(p.Name, p.Id == g.ProfileId, () => gg.ProfileId = pp.Id); } var lights = w;
+                w = new WrapPanel(); bool cs = g.Process.Equals("cs2", StringComparison.OrdinalIgnoreCase); if (!cs) for (int i = 0; i < 3; i++) { int v = i; chip(new[] { "So lassen", "An", "Aus" }[i], g.Tap == i, () => gg.Tap = v); }
+                var title = U.Row(MusicListener.Nice(g.Process), "", U.Btn("Entfernen", () => { cfg.Games = cfg.Games.Where(z => z != gg).ToList(); app.Save(); Go("Spiele"); })); title.BorderThickness = new Thickness(0); title.Padding = new Thickness(0, 12, 0, 0);
+                rules.Add(new Border { Child = U.Stack(title, Gap2(U.Hint("Licht")), lights, Gap2(U.Hint(cs ? "Speed Tap: in CS2 verboten, deshalb kannst du es hier nicht anschalten." : "Speed Tap")), w), Padding = new Thickness(0, 0, 0, 8), BorderBrush = U.Res("Linie"), BorderThickness = new Thickness(0, 0, 0, 1), Tag = "zeile" });
             }
             if (cfg.Games.Count == 0) rules.Add(U.Row("Noch kein Spiel eingetragen", "Starte dein Spiel, komm mit Alt + Tab hierher zurück und klick unten darauf."));
             var run = new WrapPanel(); string start = cfg.Profiles.Any(p => p.Id == "zocken") ? "zocken" : cfg.ActiveId;
             foreach (var n in App.RunningPrograms().Where(n => !cfg.Games.Any(g => g.Process.Equals(n, StringComparison.OrdinalIgnoreCase))))
             { string nn = n; run.Children.Add(U.Btn("+ " + n, () => { cfg.Games = cfg.Games.Concat(new[] { new GameRule { Process = nn, ProfileId = start } }).ToList(); app.Save(); Go("Spiele"); })); }
-            return U.Stack(U.Head("Spiele"), U.Sub("Licht pro Spiel und Speed Tap für schnellere Richtungswechsel."), TapPanel(), U.Small("Licht pro Spiel"), Gap2(U.Hint("Sobald ein Spiel im Vordergrund ist, wechselt die Tastatur von selbst auf dein Wunschlicht und danach wieder zurück.")), U.Panel(rules.ToArray()),
+            return U.Stack(U.Head("Spiele"), U.Sub("Speed Tap und ein eigenes Licht für jedes Spiel."), TapPanel(), U.Small("Deine Spiele"), Gap2(U.Hint("Ist das Spiel vorne, stellt HEX Licht und Speed Tap so ein. Danach ist alles wieder wie vorher.")), U.Panel(rules.ToArray()),
                 U.Small("Gerade offene Programme"), run, U.Wrap(U.Btn("Liste neu laden", () => Go("Spiele"))), Note("HEX schaut nur auf den Namen des Programms. Es greift nicht in Spiele ein."));
         }
 
@@ -531,11 +533,12 @@ namespace Cockpit
             }
             return U.Stack(Gap(U.Head("Einstellungen")), U.Small("Logo"), Gap(U.Hint("Gilt für Fenster, Taskleiste, Uhr und Desktop.")), logos,
                 U.Panel(
-                U.Row("HEX steuert das Licht", "Aus: Die Tastatur zeigt wieder ihren eingebauten Effekt.", U.Switch(cfg.LightOn, v => { cfg.LightOn = v; app.Save(); })),
+                U.Row("HEX steuert das Licht", "Aus: Die Tastatur zeigt ihr gespeichertes Licht.", U.Switch(cfg.LightOn, v => { cfg.LightOn = v; app.Save(); })),
                 U.Row("Mit Windows starten", "Startet still im Hintergrund, unten rechts neben der Uhr.", U.Switch(App.Autostart, v => { App.Autostart = v; })),
                 U.Row("Licht aus, wenn ich weg bin", "Geht beim nächsten Tastendruck wieder an.", idle),
                 U.Row("Fn + Pfeile steuern das Licht", "Hoch / runter: heller und dunkler. Links / rechts: Licht wechseln.", U.Switch(cfg.FnArrows, v => { cfg.FnArrows = v; app.Save(); })),
                 U.Row("Licht per Tasten wechseln", "Ctrl + Umschalt + Bild hoch / runter", U.Switch(cfg.Hotkeys, v => { cfg.Hotkeys = v; app.Save(); app.ApplyHotkeys(); }))),
+                U.Small("Licht in der Tastatur speichern"), Gap2(U.Hint("So leuchtet die Tastatur, wenn HEX nicht läuft: beim Hochfahren, vor dem Anmelden oder an einem anderen PC.")), StoreRow(),
                 U.Panel(
                 U.Row("Auch steuern, wenn SignalRGB die Tastatur nutzt", "Kann flackern. Besser die Tastatur in SignalRGB ausschalten.", U.Switch(cfg.IgnoreSignal, v => { cfg.IgnoreSignal = v; app.Save(); bannerState = "?"; })),
                 U.Row("Akku", bat, U.Btn("Neu lesen", () => { app.ReadBattery(() => { if (Page == "Einstellungen") Go("Einstellungen"); }); })),

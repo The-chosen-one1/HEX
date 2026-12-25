@@ -112,7 +112,7 @@ namespace Cockpit
         public Func<bool> CapsOn, MuteOn, WinOn, NumOn; public Func<int> WheelMode;
         public event Action<int> Painted;           // Klick oder Ziehen im Mal-Modus
         public event Action PaintDone;
-        public bool CanPaint;
+        public bool CanPaint, Hand;
         double unit, ox, oy; bool dragging; int lastKey = -1;
         const double Pad = 0.2;                     // Gehaeuserand in Tasten
         readonly KeyMap map = new KeyMap(), ink = new KeyMap(); ImageSource caps; ImageBrush mask; Color[] col; Rgb[] shown; string stateNow;
@@ -329,7 +329,7 @@ namespace Cockpit
         }
         void Touch(Point p) { int k = Hit(p); if (k >= 0 && k != lastKey) { lastKey = k; if (Painted != null) Painted(k); } }
         protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e) { if (!CanPaint) return; dragging = true; lastKey = -1; CaptureMouse(); Touch(e.GetPosition(this)); }
-        protected override void OnMouseMove(MouseEventArgs e) { Cursor = CanPaint && Hit(e.GetPosition(this)) >= 0 ? Cursors.Pen : Cursors.Arrow; if (dragging) Touch(e.GetPosition(this)); }
+        protected override void OnMouseMove(MouseEventArgs e) { Cursor = CanPaint && Hit(e.GetPosition(this)) >= 0 ? Hand ? Cursors.Hand : Cursors.Pen : Cursors.Arrow; if (dragging) Touch(e.GetPosition(this)); }
         protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e) { if (!dragging) return; dragging = false; ReleaseMouseCapture(); if (PaintDone != null) PaintDone(); }
     }
 

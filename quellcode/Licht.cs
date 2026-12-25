@@ -36,7 +36,7 @@ namespace Cockpit
         }
     }
 
-    public class GameRule { public string Process { get; set; } public string ProfileId { get; set; } }
+    public class GameRule { public string Process { get; set; } public string ProfileId { get; set; } public int Tap { get; set; } }     // ProfileId leer = Licht so lassen. Tap: 0 so lassen, 1 an, 2 aus
     public class OwnCombo { public string Keys { get; set; } public string Text { get; set; } }
 
     // Ein Profil: welche Lichter dabei sind, in dieser Reihenfolge
@@ -49,7 +49,8 @@ namespace Cockpit
         public List<KeyRule> Rules { get; set; } public bool KeysPause { get; set; }     // eigene Tasten, im Spiel aus
         public string WheelFn { get; set; } public string WheelA { get; set; } public string WheelB { get; set; }     // eigene Rad-Funktion, A hoch, B runter
         public bool FwOn { get; set; } public string FwOwn { get; set; } public string FwNew { get; set; } public string FwSeen { get; set; } public string FwDay { get; set; }     // Firmware: melden, eigene, neueste, schon gemeldet, naechster Blick
-        public int Tap { get; set; } public bool TapOn { get; set; } public string TapColor { get; set; }     // Speed Tap: -1 unbekannt, 0 aus, 1 an
+        public int Tap { get; set; } public bool TapOn { get; set; } public string TapColor { get; set; } public bool TapFlash { get; set; } public bool TapSafe { get; set; } public int TapBack { get; set; }     // Speed Tap: -1 unbekannt, 0 aus, 1 an. TapOn = Farbe dauerhaft, TapFlash = nur kurz beim Umschalten, TapBack = Stand vor dem Spiel
+        public string StoreFx { get; set; } public string StoreColor { get; set; } public string Stored { get; set; } public bool WheelGame { get; set; }     // Licht in der Tastatur, Stored = zuletzt gespeichert. WheelGame = Spotify-Rad auch im Spiel
         public List<Profile> Profiles { get; set; }
         public string ActiveId { get; set; }
         public bool LightOn { get; set; }
@@ -82,7 +83,7 @@ namespace Cockpit
             Profiles = new List<Profile>(); LightOn = true;
             CapsOn = true; CapsColor = "#FFFFFF"; NumColor = "#00E5FF"; WinLockOn = true; WinLockColor = "#FF2020";
             MicOn = true; MicColor = "#FFFFFF"; MicStyle = "F5"; SoundOn = true; SoundColor = "#FF2020";
-            VolumeBar = true; VolumeColor = "#FFFFFF"; Overlay = true; MicKeyOn = true; Light = 100; FnArrows = true; WheelLight = true; WheelMode = -1; Sets = new List<LightSet>(); SetId = ""; Logo = "maske"; MusicSource = "auto"; Rules = new List<KeyRule>(); KeysPause = true; WheelFn = "scroll"; WheelA = ""; WheelB = ""; Tap = -1; TapOn = true; TapColor = "#FFFFFF"; FwOn = true; FwOwn = FwNew = FwSeen = FwDay = "";
+            VolumeBar = true; VolumeColor = "#FFFFFF"; Overlay = true; MicKeyOn = true; Light = 100; FnArrows = true; WheelLight = true; WheelMode = -1; Sets = new List<LightSet>(); SetId = ""; Logo = "maske"; MusicSource = "auto"; Rules = new List<KeyRule>(); KeysPause = true; WheelFn = "scroll"; WheelA = ""; WheelB = ""; Tap = -1; TapOn = true; TapColor = "#FFFFFF"; TapFlash = true; TapSafe = true; TapBack = -1; StoreFx = "Fest"; StoreColor = "#9000FF"; Stored = ""; WheelGame = true; FwOn = true; FwOwn = FwNew = FwSeen = FwDay = "";
             MicIds = new List<string>(); MicCombo = new List<string>(); Games = new List<GameRule>(); Own = new List<OwnCombo>();
         }
 
@@ -248,6 +249,7 @@ namespace Cockpit
         public volatile bool Sending; double resendUntil, lightNow = -1; readonly AutoResetEvent wake = new AutoResetEvent(false);
         // Sofort reagieren und das Bild kurz immer wieder schicken, falls die Tastatur selbst etwas umschaltet
         public void Nudge() { resendUntil = Now + 0.4; wake.Set(); }
+        double holdUntil = -1; public void Hold(double seconds) { holdUntil = Now + seconds; wake.Set(); }     // kurz nichts schicken, damit man den eingebauten Effekt sieht
         double tapShow = -1; public void TapChanged() { tapShow = Now + 2; Nudge(); }     // kurz A und D zeigen: an in Wunschfarbe, aus in Rot
         public volatile string AutoProfileId;            // von der Spiele-Erkennung
         public volatile int Battery = -1; public volatile bool Charging;
@@ -258,7 +260,7 @@ namespace Cockpit
         readonly Dictionary<string, Rgb> parsed = new Dictionary<string, Rgb>();
         Thread thread; volatile bool stop; double phase; public readonly MusicListener Music = new MusicListener(); public readonly MusicFrame Sound = new MusicFrame(); public readonly SignalBridge Signal = new SignalBridge(); public readonly CoverReader Cover = new CoverReader(); string phaseOf; Rgb[] coverNow;
 
-        public Engine(Config c, AudioWatcher a, bool offline) { Cfg = c; Audio = a; Offline = offline; Music.Source = () => Cfg.MusicSource; Cover.Prefer = () => Cfg.MusicSource ?? "auto"; }
+        public Engine(Config c, AudioWatcher a, bool offline) { Cfg = c; Audio = a; Offline = offline; Device.Stored = () => Cfg.Stored; Music.Source = () => Cfg.MusicSource; Cover.Prefer = () => Cfg.MusicSource ?? "auto"; }
         public double Now { get { return clock.Elapsed.TotalSeconds; } }
 
         public Profile Current
@@ -327,7 +329,7 @@ namespace Cockpit
             bool mic = (Cfg.MicOn && Audio.MicMuted) || now < micTest;
             if (mic && Cfg.MicStyle == "Alles") for (int i = 0; i < outp.Length; i++) outp[i] = new Rgb(255, 0, 0).Scale(bright);
             if ((Cfg.WinLockOn && WinLock) || now < winTest) mark("Win", Cfg.WinLockColor);
-            if (now < tapShow || now < tapTest || Cfg.TapOn && Cfg.Tap == 1) { string tc = Cfg.Tap == 1 || now < tapTest ? Cfg.TapColor : "#FF2020"; mark("A", tc); mark("D", tc); }
+            if (now < tapShow && (Cfg.TapOn || Cfg.TapFlash) || now < tapTest || Cfg.TapOn && Cfg.Tap == 1) { string tc = Cfg.Tap == 1 || now < tapTest ? Cfg.TapColor : "#FF2020"; mark("A", tc); mark("D", tc); }
             if (Cfg.NumOn && Num) mark("Num", Cfg.NumColor);
             if ((Cfg.CapsOn && Caps) || now < capsTest)
             {
@@ -378,9 +380,9 @@ namespace Cockpit
                     if (want && !Device.Connected && now - lastTry > 2) { lastTry = now; Device.Open(); sent = null; }
                     if (want && Device.Connected)
                     {
-                        if (now < resendUntil) sent = null;
+                        if (now < resendUntil || now < holdUntil) sent = null;
                         // Nur schicken, wenn sich etwas aendert. Alle 2 Sekunden zur Sicherheit auffrischen.
-                        if (sent == null || now - lastSend > 2 || !Same(sent, f)) { if (Device.Send(f)) { sent = f; lastSend = now; } }
+                        if (now >= holdUntil && (sent == null || now - lastSend > 2 || !Same(sent, f))) { if (Device.Send(f)) { sent = f; lastSend = now; } }
                         active = true;
                     }
                     else if (!want && active) { if (!SignalActive) Device.Release(); Device.Close(); active = false; sent = null; }

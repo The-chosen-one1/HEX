@@ -14,7 +14,7 @@ Eine kleine Windows-App für die ASUS ROG Strix Scope II 96 (deutsches Layout, p
 - Farben aus SignalRGB übernehmen und eigene Anzeigen darüberlegen
 - Zwei Lichter für den ganzen PC in SignalRGB: „HEX Lila“ (ruhig, tief) und „HEX Musik“ (im selben Takt wie die Tastatur)
 - Anzeigen für Caps, Num, Windows-Sperre, stummes Mikro und Lautstärke
-- Profile zum Durchschalten, Fn + Pfeile und Rad für Helligkeit
+- Eigene Lichter und Profile zum Durchschalten, Fn + Pfeile und Rad für Helligkeit
 - Eigene Tastenkombis mit bis zu 6 Tasten, zum Beispiel Alt + M + Q, auch ganz ohne Ctrl oder Alt: Aktionen, andere Tasten, Text oder Programme öffnen
 - Spielblocker: für jede Kombi und jedes Makro einzeln festlegen, ob es in Spielen geht
 - Kategorien, die man nicht braucht, lassen sich ausschalten

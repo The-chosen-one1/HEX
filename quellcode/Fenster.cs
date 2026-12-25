@@ -72,7 +72,7 @@ namespace Cockpit
             StateChanged += (o, e) => { if (WindowState == WindowState.Minimized) timer.Stop(); else timer.Start(); };
             // Im Tastentest sollen Leertaste, Enter und Tab nichts anklicken
             PreviewKeyDown += (o, e) => { if ((Page == "Tastentest" || app.Recording != null) && e.SystemKey != System.Windows.Input.Key.F4) e.Handled = true; };
-            app.KeySeen = KeyEvent; app.KeysLost = down.Clear; app.InFront = () => IsActive; app.Refresh = () => { if (Page == "Licht" || Page == "Malen" || Page == "Rad") Go(Page); };
+            app.KeySeen = KeyEvent; app.KeysLost = down.Clear; app.InFront = () => IsActive; app.Refresh = () => { if (Page == "Licht" || Page == "Profile" || Page == "Malen" || Page == "Rad") Go(Page); };
             app.ShowWindow = () => { Show(); if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; Activate(); };
             Go("Licht");
         }
@@ -185,6 +185,7 @@ namespace Cockpit
             }
             var nameBox = new TextBox { Text = p.Name, MaxLength = 24 };
             nameBox.LostFocus += (o, e) => { string t = nameBox.Text.Trim(); if (t != "" && t != p.Name) { p.Name = t; if (activeName != null) activeName.Text = t; app.Save(); app.BuildTray(); } };
+            if (nameNew) { nameNew = false; nameBox.Loaded += (o, e) => { nameBox.Focus(); nameBox.SelectAll(); }; }
             nameBox.KeyDown += (o, e) => { if (e.Key == System.Windows.Input.Key.Enter) Keyboard.ClearFocus(); };
 
             var cols = new WrapPanel();
@@ -213,7 +214,7 @@ namespace Cockpit
             body.Children.Add(Slim(U.Row("Tippen blitzt auf", "Nur die gedrückte Taste.", U.Picker(p.FlashColor, 28, c => p.FlashColor = c, app.Save), U.Switch(p.Flash, v => { p.Flash = v; app.Save(); }))));
             body.Children.Add(Slide("Helligkeit", 10, 100, p.Brightness, v => p.Brightness = v)); if (Effects.HasSpeed(p.Effect) && p.Effect != "Musik") body.Children.Add(Slide("Tempo", 1, 100, p.Speed, v => p.Speed = v));
 
-            var plus = M.Icon(M.Plus, "Neues Licht", () => { var n = p.Copy(); n.Name = "Neues Licht"; Add(n); }); var bar = new DockPanel { Margin = new Thickness(0, 0, 0, 14) }; plus.Margin = new Thickness(8, 0, 0, 0); DockPanel.SetDock(plus, Dock.Right); bar.Children.Add(plus); var sd = SetDrop(); sd.Margin = new Thickness(18, 0, 0, 0); DockPanel.SetDock(sd, Dock.Right); bar.Children.Add(sd); bar.Children.Add(AllLight());
+            var plus = M.Icon(M.Plus, "Neues Licht", NewLight); var bar = new DockPanel { Margin = new Thickness(0, 0, 0, 14) }; plus.Margin = new Thickness(8, 0, 0, 0); DockPanel.SetDock(plus, Dock.Right); bar.Children.Add(plus); var sd = SetDrop(); sd.Margin = new Thickness(18, 0, 0, 0); DockPanel.SetDock(sd, Dock.Right); bar.Children.Add(sd); bar.Children.Add(AllLight());
             var grid = new Grid(); grid.ColumnDefinitions.Add(new ColumnDefinition()); grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(372) });
             grid.Children.Add(Scroller("a", U.Stack(Header(""), bar, tiles), new Thickness(16, 4, 14, 20)));
             var box = new Border { BorderBrush = U.Res("Linie"), BorderThickness = new Thickness(1, 0, 0, 0), Margin = new Thickness(6, 6, 14, 16), Child = Scroller("b", body, new Thickness(22, 0, 14, 10)) }; Grid.SetColumn(box, 1); grid.Children.Add(box);
@@ -277,6 +278,13 @@ namespace Cockpit
         static readonly HashSet<string> NoMusic = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "wallpaper64", "wallpaper32", "SignalRgb", "MedalEncoder", "claude", "steam", "ShellExperienceHost", "svchost", "audiodg" };
         void Changed() { app.Save(); Go(Page); }
         void Add(Profile n) { cfg.Profiles = cfg.Profiles.Concat(new[] { n }).ToList(); var s = cfg.Set(); if (s != null) s.Items.Add(n.Id); app.Activate(n.Id); }
+        // Eigenes Licht: beginnt schlicht in Lila und landet gleich im gewaehlten Profil. Danach geht es auf der Lichtseite weiter.
+        bool nameNew;
+        void NewLight()
+        {
+            int n = 1; string name = "Mein Licht"; while (cfg.Profiles.Any(x => x.Name == name)) name = "Mein Licht " + ++n;
+            Add(new Profile { Name = name, Effect = "Fest", Colors = new List<string> { "#9000FF" } }); nameNew = true; Go("Licht");
+        }
         void DeleteProfile()
         {
             if (cfg.Profiles.Count < 2) { MessageBox.Show(this, "Ein Licht muss übrig bleiben.", App.Name); return; }
@@ -287,7 +295,7 @@ namespace Cockpit
         Button SetDrop()
         {
             var now = cfg.Set(); return M.Drop(now == null ? "Alle Lichter" : now.Name, 190, () => new[] { new Opt("Alle Lichter", now == null, () => app.UseSet("")) }.Concat(cfg.Sets.Select(z => new Opt(z.Name, z == now, () => app.UseSet(z.Id))))
-                .Concat(new[] { Page == "Profile" ? new Opt("Neues Profil", false, () => { NewSet(); Go("Profile"); }, M.Plus, "Eigene") : new Opt("Profile ändern", false, () => Go("Profile"), M.Edit, "Eigene") }), "\uE81E");
+                .Concat(new[] { Page == "Profile" ? new Opt("Neues Profil", false, NewSet, M.Plus, "Eigene") : new Opt("Profile ändern", false, () => Go("Profile"), M.Edit, "Eigene") }), "\uE81E");
         }
         void NewSet()
         {
@@ -301,9 +309,9 @@ namespace Cockpit
         }
         FrameworkElement SetPage()
         {
-            var set = cfg.Set(); var page = U.Stack(Header("Pack in ein Profil nur die Lichter, die du willst. Fn + Pfeil links / rechts schaltet dann nur noch durch diese. Die Zahl zeigt die Reihenfolge.", SetDrop(), M.Icon(M.Plus, "Neues Profil", () => { NewSet(); Go("Profile"); })));
+            var set = cfg.Set(); var drop = SetDrop(); var page = U.Stack(Header("Pack in ein Profil nur die Lichter, die du willst. Fn + Pfeil links / rechts schaltet dann nur noch durch diese. Die Zahl zeigt die Reihenfolge.", drop, U.Btn("Neues Profil", NewSet)));
             if (set == null) { page.Children.Add(Lead(cfg.Sets.Count == 0 ? "Noch kein Profil. Mach dir oben rechts eins." : "Such dir oben rechts ein Profil aus.")); return page; }
-            var name = new TextBox { Text = set.Name, MaxLength = 24, Width = 260 }; Action rename = () => { string t = name.Text.Trim(); if (t != "" && t != set.Name) { set.Name = t; app.Save(); app.BuildTray(); Go("Profile"); } };
+            var name = new TextBox { Text = set.Name, MaxLength = 24, Width = 260 }; Action rename = () => { string t = name.Text.Trim(); if (t != "" && t != set.Name) { set.Name = t; app.Save(); app.BuildTray(); ((TextBlock)((DockPanel)drop.Content).Children.Cast<UIElement>().Last()).Text = t; } };
             name.LostFocus += (o, e) => { if (Page == "Profile") rename(); }; name.KeyDown += (o, e) => { if (e.Key == System.Windows.Input.Key.Enter) rename(); };
             var del = M.Icon(M.Trash, "Profil löschen", () => { if (MessageBox.Show(this, "Profil „" + set.Name + "“ löschen? Die Lichter selbst bleiben.", App.Name, MessageBoxButton.YesNo) != MessageBoxResult.Yes) return; cfg.Sets.Remove(set); app.UseSet(""); }); del.Margin = new Thickness(10, 0, 0, 0);
             var edit = U.Wrap(name, del); edit.Margin = new Thickness(0, 0, 0, 10); page.Children.Add(edit); page.Children.Add(Lead("Klick an, was rein soll.")); var tiles = new System.Windows.Controls.Primitives.UniformGrid { Columns = 5, Margin = new Thickness(-10, 0, 0, 4) }; var order = cfg.InSet().Select(p => p.Id).ToList();
@@ -315,6 +323,11 @@ namespace Cockpit
                 var b = U.Btn("", () => Toggle(set, q.Id)); b.Content = U.Stack(mini, line); b.Padding = new Thickness(10, 10, 10, 8); b.Margin = new Thickness(0, 0, 6, 6); b.HorizontalContentAlignment = HorizontalAlignment.Stretch;
                 System.Windows.Automation.AutomationProperties.SetName(b, q.Name + (on ? ", dabei" : ", nicht dabei")); b.Background = on ? U.Res("Gewaehlt") : Brushes.Transparent; tiles.Children.Add(b);
             }
+            var pic = new Border { Background = U.Res("Flaeche"), CornerRadius = new CornerRadius(5), Child = new System.Windows.Shapes.Rectangle { Stroke = U.Res("Linie"), StrokeThickness = 1, RadiusX = 5, RadiusY = 5 } };
+            var sign = U.Icon(M.Plus, 18, "Leise"); sign.HorizontalAlignment = HorizontalAlignment.Center; var face = new Grid(); face.Children.Add(new MiniKeyboard(cfg.Profiles[0]) { Opacity = 0 }); face.Children.Add(pic); face.Children.Add(sign);     // so hoch wie die anderen Kacheln
+            var text = U.Txt("Eigenes Licht", 14, "Leise", false); text.Margin = new Thickness(0, 9, 0, 0);
+            var own = U.Btn("", NewLight); own.Content = U.Stack(face, text); own.Padding = new Thickness(10, 10, 10, 8); own.Margin = new Thickness(0, 0, 6, 6); own.HorizontalContentAlignment = HorizontalAlignment.Stretch; own.Background = Brushes.Transparent;
+            System.Windows.Automation.AutomationProperties.SetName(own, "Eigenes Licht erstellen"); tiles.Children.Add(own);
             page.Children.Add(tiles); return page;
         }
         // Dieselbe Helligkeit wie Fn + Pfeil hoch / runter
